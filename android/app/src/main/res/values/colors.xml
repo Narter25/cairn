@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the same colors as the page background and the launcher gold of the web app -->
+    <color name="app_bg">#F5F6F8</color>
+    <color name="ic_launcher_background">#EAA826</color>
+</resources>

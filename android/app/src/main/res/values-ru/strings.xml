@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cairn</string>
+    <string name="connecting">Подключение к серверу…</string>
+    <string name="error_title">Не удаётся связаться с сервером</string>
+    <string name="error_ssl">Не удалось проверить сертификат безопасности сервера.</string>
+    <string name="retry">Повторить</string>
+    <string name="change_server">Сменить сервер</string>
+    <string name="setup_title">Подключение к серверу Cairn</string>
+    <string name="setup_text">Введите адрес сервера, который вам дали.</string>
+    <string name="setup_hint">https://cairn.example.com</string>
+    <string name="setup_connect">Подключиться</string>
+    <string name="setup_invalid">Введите корректный адрес вида https://…</string>
+    <string name="saved">Файл сохранён</string>
+    <string name="save_failed">Не удалось сохранить файл</string>
+    <string name="download_unsupported">Эту загрузку нельзя сохранить из приложения</string>
+    <string name="mic_denied">Доступ к микрофону не разрешён</string>
+    <string name="ok">OK</string>
+    <string name="cancel">Отмена</string>
+</resources>

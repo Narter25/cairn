@@ -1,0 +1,131 @@
+// Account routes: session payload, register / login / logout, password recovery, e-mail confirmation,
+// profile, settings, avatar, active sessions, account deletion.
+// Until the e-mail address is confirmed an account may only do what is marked `unverified: true` here (see handleApi in index.js).
+import fsp from 'node:fs/promises';
+import { cfg, brand, modelsConfig } from '../config.js';
+import * as auth from '../lib/auth.js';
+import * as limits from '../lib/limits.js';
+import * as push from '../lib/push.js';
+import * as voice from '../lib/voice.js';
+import { anyEngineConfigured } from '../lib/llm.js';
+import { mailConfigured } from '../lib/mail.js';
+import { ensureRoom } from '../lib/disk.js';
+import { json, send, readJson, readBody, clientIp, rateLimitOrThrow, bad, notFound, mimeFor } from '../lib/http.js';
+
+export const APP_VERSION = '1.0.0';
+
+export const publicModels = () => limits.models.map(m => ({
+  id: m.id, family: m.family || m.id, name: m.name, version: m.version, label: limits.displayName(m), tier: m.tier, mohs: m.mohs,
+  tagline: m.tagline, about: m.about, efforts: m.efforts, defaultEffort: m.defaultEffort || 'auto', limit: limits.limitFor(m.id),
+  vision: m.chain.some(e => e.vision), configured: anyEngineConfigured(m)
+}));
+
+/** Everything the browser needs at start-up. Never contains keys or provider internals. */
+export function appPayload(user) {
+  return {
+    app: { version: APP_VERSION, assistant: brand.assistant, company: brand.company, tagline: brand.tagline },
+    user: user ? auth.publicUser(user) : null,
+    models: publicModels(),
+    defaultModel: limits.resolveModelId(null),
+    windowHours: modelsConfig.windowHours,
+    quota: user ? limits.allStatus(user.id) : null,
+    features: {
+      tts: voice.ttsAvailable(), asr: voice.asrAvailable(), mail: mailConfigured(), registration: cfg.registration, minAge: cfg.minAge,
+      maxUploadMb: Math.round(cfg.maxUploadBytes / 1048576), push: true
+    },
+    vapidKey: user ? push.vapidPublicKey() : null
+  };
+}
+
+export function register(R) {
+  R.get('/api/session', (req, res, c) => json(res, 200, appPayload(c.user)), { auth: 'optional' });
+  R.get('/api/me', (req, res, c) => json(res, 200, appPayload(c.user)), { unverified: true });
+  R.get('/api/models', (req, res, c) => json(res, 200, { models: publicModels(), quota: limits.allStatus(c.user.id) }));
+
+  // ── sign up / in / out ──
+  R.post('/api/auth/register', async (req, res) => {
+    rateLimitOrThrow(`reg:${clientIp(req)}`, 8, 3600_000, 'Too many sign-ups from this address. Try again later.');
+    await ensureRoom();
+    const { user, codeMail } = await auth.register(await readJson(req, 20_000), req, res);
+    json(res, 201, { ...appPayload(user), codeMail });
+  }, { auth: 'none' });
+
+  R.post('/api/auth/login', async (req, res) => {
+    rateLimitOrThrow(`login:${clientIp(req)}`, 40, 600_000);
+    const u = await auth.login(await readJson(req, 10_000), req, res);
+    json(res, 200, appPayload(u));
+  }, { auth: 'none' });
+
+  R.post('/api/auth/logout', (req, res, c) => {
+    auth.destroySession(c.session.hash);
+    auth.clearSessionCookie(res);
+    json(res, 200, { ok: true });
+  }, { unverified: true });
+
+  // ── password recovery (always answers the same, so it cannot be used to probe for accounts) ──
+  R.post('/api/auth/forgot', async (req, res) => {
+    rateLimitOrThrow(`forgot:${clientIp(req)}`, 8, 900_000, 'Too many requests. Try again in a few minutes.');
+    const b = await readJson(req, 5_000);
+    const r = await auth.startReset(b.identifier);
+    json(res, 200, { ok: true, mailReady: r.mailReady });
+  }, { auth: 'none' });
+
+  R.post('/api/auth/reset', async (req, res) => {
+    rateLimitOrThrow(`reset:${clientIp(req)}`, 15, 900_000);
+    await auth.finishReset(await readJson(req, 5_000));
+    json(res, 200, { ok: true });
+  }, { auth: 'none' });
+
+  // ── e-mail confirmation ──
+  R.post('/api/auth/verify/resend', async (req, res, c) => { await auth.resendVerification(c.user); json(res, 200, { ok: true }); }, { unverified: true });
+  R.post('/api/auth/verify', async (req, res, c) => {
+    rateLimitOrThrow(`verify:${c.user.id}`, 12, 900_000);
+    auth.confirmEmailCode(c.user, String((await readJson(req, 2_000)).code || ''));
+    json(res, 200, { user: auth.publicUser(c.user) });
+  }, { unverified: true });
+
+  // ── profile ──
+  R.patch('/api/me', async (req, res, c) => {
+    rateLimitOrThrow(`prof:${c.user.id}`, 30, 900_000);
+    const u = await auth.updateProfile(c.user, await readJson(req, 10_000));
+    json(res, 200, { user: auth.publicUser(u) });
+  }, { unverified: true });
+  R.put('/api/me/password', async (req, res, c) => {
+    rateLimitOrThrow(`pw:${c.user.id}`, 10, 900_000);
+    const b = await readJson(req, 5_000);
+    await auth.changePassword(c.user, b.current, b.next, c.session.hash);
+    json(res, 200, { ok: true });
+  });
+  R.patch('/api/me/settings', async (req, res, c) => {
+    json(res, 200, { settings: auth.updateSettings(c.user, await readJson(req, 5_000)) });
+  }, { unverified: true });
+
+  // ── avatar (raw image body) ──
+  R.post('/api/me/avatar', async (req, res, c) => {
+    rateLimitOrThrow(`av:${c.user.id}`, 20, 600_000);
+    await auth.setAvatar(c.user, await readBody(req, 800 * 1024));
+    json(res, 200, { user: auth.publicUser(c.user) });
+  });
+  R.delete('/api/me/avatar', async (req, res, c) => { await auth.removeAvatar(c.user); json(res, 200, { user: auth.publicUser(c.user) }); });
+  R.get('/api/me/avatar', async (req, res, c) => {
+    const f = auth.avatarPath(c.user);
+    if (!f) throw notFound('No avatar');
+    let buf;
+    try { buf = await fsp.readFile(f); } catch { throw notFound('No avatar'); }
+    send(res, 200, buf, { 'Content-Type': mimeFor(f), 'Cache-Control': 'private, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+  });
+
+  // ── devices ──
+  R.get('/api/me/sessions', (req, res, c) => json(res, 200, { sessions: auth.listSessions(c.user.id, c.session.hash) }));
+  R.post('/api/me/sessions/revoke-others', (req, res, c) => { auth.destroyUserSessions(c.user.id, c.session.hash); json(res, 200, { ok: true }); });
+
+  // ── delete the account and everything in it ──
+  R.delete('/api/me', async (req, res, c) => {
+    rateLimitOrThrow(`del:${c.user.id}`, 5, 900_000);
+    const b = await readJson(req, 2_000);
+    if (typeof b.password !== 'string') throw bad('bad_credentials', 'Enter your password to delete the account');
+    await auth.deleteUser(c.user, b.password);
+    auth.clearSessionCookie(res);
+    json(res, 200, { ok: true });
+  }, { unverified: true });
+}

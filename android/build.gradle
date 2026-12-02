@@ -1,0 +1,5 @@
+// The Android app is a thin shell around the web app of a Cairn server: no server, no API keys, no dependencies.
+// Build:  gradle -p android assembleRelease -PcairnServerUrl=https://your-server.example   (see docs/ANDROID.md)
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+}

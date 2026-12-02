@@ -1,0 +1,107 @@
+// Notifications: Web Push through the service worker, a soft chime and a title marker while the page is in the background.
+// Push needs a secure context (HTTPS, or localhost). Everything here degrades quietly when it is not available.
+import { toast } from './ui.js';
+import { t, register } from './i18n.js';
+import { api } from './api.js';
+import { S, on, setting, chatById, navigate } from './state.js';
+
+register({
+  en: { 'notify.ready': 'Reply ready: {title}', 'notify.ready_plain': 'Reply ready', 'notify.blocked': 'Notifications are blocked for this site. Allow them in the browser settings.', 'notify.no_key': 'Push is not set up on the server.' },
+  ru: { 'notify.ready': 'Ответ готов: {title}', 'notify.ready_plain': 'Ответ готов', 'notify.blocked': 'Уведомления для этого сайта заблокированы. Разрешите их в настройках браузера.', 'notify.no_key': 'Push-уведомления не настроены на сервере.' }
+});
+
+const localError = (message) => Object.assign(new Error(message), { local: message });
+let subscribed = false;
+
+export const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+/** 'unsupported' | 'insecure' | 'blocked' | 'on' | 'off' (call refreshPushState() first to learn about an existing subscription). */
+export function pushState() {
+  if (!window.isSecureContext) return 'insecure';
+  if (!pushSupported()) return 'unsupported';
+  if (Notification.permission === 'denied') return 'blocked';
+  return subscribed ? 'on' : 'off';
+}
+async function registration() {
+  if (!('serviceWorker' in navigator)) return null;
+  const reg = await navigator.serviceWorker.getRegistration('/') || await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  return reg.active ? reg : navigator.serviceWorker.ready;
+}
+export async function refreshPushState() {
+  try { const reg = pushSupported() && window.isSecureContext ? await registration() : null; subscribed = !!(await reg?.pushManager?.getSubscription()); } catch { subscribed = false; }
+  return pushState();
+}
+const b64ToBytes = (s) => { const p = '='.repeat((4 - (s.length % 4)) % 4); const raw = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(raw, (c) => c.charCodeAt(0)); };
+
+/** Ask for permission, subscribe and tell the server. Throws an Error with `.local` (a readable message) on failure. */
+export async function enablePush() {
+  if (!window.isSecureContext) throw localError(t('notify.blocked'));
+  if (!pushSupported()) throw localError(t('notify.blocked'));
+  const perm = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
+  if (perm !== 'granted') throw localError(t('notify.blocked'));
+  const reg = await registration();
+  const { key } = await api.get('/api/push/key');
+  if (!key) throw localError(t('notify.no_key'));
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+  await api.post('/api/push/subscribe', { subscription: sub.toJSON() });
+  subscribed = true;
+  return true;
+}
+export async function disablePush() {
+  try {
+    const reg = await registration(); const sub = await reg?.pushManager?.getSubscription();
+    if (sub) { await api.post('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
+  } catch { /* ignore */ }
+  subscribed = false;
+}
+export const sendTestPush = () => api.post('/api/push/test');
+
+// ── in-page cues ──
+let actx = null;
+function chime() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    actx ||= new AC(); actx.resume?.();
+    const now = actx.currentTime;
+    [[659.25, 0], [880, 0.13]].forEach(([f, at]) => {
+      const o = actx.createOscillator(); const g = actx.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, now + at); g.gain.exponentialRampToValueAtTime(0.07, now + at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, now + at + 0.34);
+      o.connect(g); g.connect(actx.destination); o.start(now + at); o.stop(now + at + 0.4);
+    });
+  } catch { /* ignore */ }
+}
+const MARK = '● ';
+const markTitle = () => { if (!document.title.startsWith(MARK)) document.title = MARK + document.title; };
+const clearMark = () => { if (document.visibilityState === 'visible' && document.title.startsWith(MARK)) document.title = document.title.slice(MARK.length); };
+
+function onRun(d = {}) {
+  if (d.status !== 'finished') return;
+  const hidden = document.visibilityState === 'hidden';
+  const open = S.route?.name === 'chat' && S.route.id === d.chatId;
+  if (open && !hidden) return;                                        // the person is reading it right now
+  const title = chatById(d.chatId)?.title;
+  if (hidden) markTitle(); else toast(title ? t('notify.ready', { title }) : t('notify.ready_plain'), { type: d.ok === false ? 'error' : 'success' });
+  if (setting('notifySound') !== false && d.ok !== false) chime();
+}
+
+async function syncSubscription() {
+  try {
+    if (!pushSupported() || !window.isSecureContext) return;
+    const state = await refreshPushState();
+    if (setting('notifyPush') === false) { if (state === 'on') await disablePush(); return; }
+    const reg = await registration(); const sub = await reg.pushManager.getSubscription();
+    if (sub) api.post('/api/push/subscribe', { subscription: sub.toJSON() }).catch(() => {});          // keep the server's copy fresh
+    else if (Notification.permission === 'granted') enablePush().catch(() => {});                        // came back after the subscription expired
+  } catch { /* ignore */ }
+}
+
+export function initNotifications() {
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(syncSubscription).catch(() => {});
+    navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.type === 'open' && typeof e.data.url === 'string' && e.data.url.startsWith('/')) navigate(e.data.url); });
+  }
+  on('run', onRun);
+  document.addEventListener('visibilitychange', clearMark);
+  addEventListener('focus', clearMark);
+}

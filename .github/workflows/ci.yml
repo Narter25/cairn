@@ -1,0 +1,32 @@
+name: CI
+
+# Runs the server tests and the "no secrets in the repository" check on every push and pull request.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: No secrets, key stores or personal data in the repository
+        run: npm run check:publish
+
+      - name: Server tests
+        run: npm test

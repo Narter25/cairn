@@ -1,0 +1,28 @@
+# secrets and local state — never commit these
+.env
+.env.*
+!.env.example
+data/
+data-dev/
+data-demo/
+certs/
+config/*.local.json
+*.tar.gz
+*.log
+node_modules/
+.DS_Store
+
+# signing material (the release key lives only on your phone and in GitHub Secrets) and Android build output
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+local.properties
+.gradle/
+android/build/
+android/app/build/
+*.apk
+*.aab
+.idea/

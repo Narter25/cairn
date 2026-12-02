@@ -1,0 +1,55 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Everything that varies is passed in from outside (CI does it from repository settings); nothing secret is written here.
+def prop = { String name, String fallback -> (project.findProperty(name) ?: fallback).toString() }
+def serverUrl = prop('cairnServerUrl', '')          // public address of the Cairn server; empty = the app asks for it on first start
+def serverUrlLiteral = '"' + serverUrl.replace('\\', '\\\\').replace('"', '\\"') + '"'   // as a Java string literal
+def appVersionName = prop('cairnVersionName', '1.0.0')
+def appVersionCode = prop('cairnVersionCode', '10000').toInteger()
+
+// Release signing comes from the environment (GitHub Actions secrets). Without it the build is signed with the throw-away debug key:
+// fine for trying the app on your own phone, but such a build cannot be updated by a later, properly signed one.
+def keystoreFile = System.getenv('KEYSTORE_FILE')
+
+android {
+    namespace 'com.fieldstone.cairn'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.fieldstone.cairn'
+        minSdk 24
+        targetSdk 34
+        versionCode appVersionCode
+        versionName appVersionName
+        buildConfigField 'String', 'SERVER_URL', serverUrlLiteral
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    signingConfigs {
+        release {
+            if (keystoreFile) {
+                storeFile file(keystoreFile)
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS') ?: 'cairn'
+                keyPassword System.getenv('KEY_PASSWORD') ?: System.getenv('KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig = keystoreFile ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

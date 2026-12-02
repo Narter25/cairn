@@ -1,0 +1,483 @@
+// Chat view: message list, live replies over SSE (survives reloads and other tabs), message actions, editing,
+// the project panel next to the conversation and the composer.
+import { h, icon, iconButton, button, openModal, toast, copyText, autosize, rafThrottle, isTouch } from '../ui.js';
+import { register, t, onLang, fmtDate, fmtClock, fmtDuration, errorText } from '../i18n.js';
+import { on, setting, setQuota, upsertChat, navigate, reportError, modelLabel, applyPayload } from '../state.js';
+import { api, openRun } from '../api.js';
+import { logo } from '../logo.js';
+import { MarkdownView, replyToCopyText } from '../markdown.js';
+import { liveDisplay } from '../shared/protocol.js';
+import { createComposer } from './composer.js';
+import { markerCard, createProjectPanel } from './project.js';
+import { attachmentChips } from '../attachments.js';
+import { speak, speakingId } from '../voice.js';
+import { getShell } from './shell.js';
+
+register({
+  en: {
+    'chat.project': 'Project', 'chat.edited': 'edited', 'chat.voice_msg': 'Voice message', 'chat.show_more': 'Show more', 'chat.show_less': 'Show less',
+    'chat.read_aloud': 'Read aloud', 'chat.stop_reading': 'Stop reading', 'chat.regenerate': 'Regenerate', 'chat.info': 'Details', 'chat.save_resend': 'Save and resend',
+    'chat.stopped': 'Stopped. You can continue the answer from here.', 'chat.cut_off': 'The answer was cut off.', 'chat.try_other': 'Try another model',
+    'chat.thinking_s': 'Thinking… {n} s', 'chat.thought_for': 'Thought for {n} s', 'chat.reasoning': 'Reasoning', 'chat.jump': 'Scroll to the latest message',
+    'chat.limit_toast': '{model} is used up for now. It resets in {time}.', 'chat.load_failed': 'Couldn’t load this chat',
+    'chat.phase.queued': 'Waiting for a free engine…', 'chat.phase.searching': 'Searching the web…', 'chat.phase.searching_q': 'Searching the web: {query}',
+    'chat.phase.reading': 'Reading sources…', 'chat.phase.preparing': 'Preparing…', 'chat.phase.thinking': 'Thinking…', 'chat.phase.reasoning': 'Thinking…',
+    'chat.phase.writing': 'Writing…', 'chat.phase.applying': 'Applying changes…', 'chat.phase.repairing': 'Fixing a failed edit…',
+    'chat.info.model': 'Model', 'chat.info.effort': 'Reasoning effort', 'chat.info.search': 'Web search', 'chat.info.engine': 'Engine', 'chat.info.time': 'Time',
+    'chat.info.duration': 'Duration', 'chat.info.tokens': 'Tokens', 'chat.info.sources': 'Sources', 'chat.info.reasoning': 'Reasoning text'
+  },
+  ru: {
+    'chat.project': 'Проект', 'chat.edited': 'изменено', 'chat.voice_msg': 'Голосовое сообщение', 'chat.show_more': 'Показать полностью', 'chat.show_less': 'Свернуть',
+    'chat.read_aloud': 'Озвучить', 'chat.stop_reading': 'Остановить озвучивание', 'chat.regenerate': 'Повторить ответ', 'chat.info': 'Подробности', 'chat.save_resend': 'Сохранить и отправить',
+    'chat.stopped': 'Остановлено. Можно продолжить ответ с этого места.', 'chat.cut_off': 'Ответ оборвался.', 'chat.try_other': 'Другая модель',
+    'chat.thinking_s': 'Думаю… {n} с', 'chat.thought_for': 'Размышлял {n} с', 'chat.reasoning': 'Рассуждение', 'chat.jump': 'К последнему сообщению',
+    'chat.limit_toast': 'Лимит {model} исчерпан. Обновится через {time}.', 'chat.load_failed': 'Не удалось загрузить чат',
+    'chat.phase.queued': 'Ждём свободный движок…', 'chat.phase.searching': 'Ищу в интернете…', 'chat.phase.searching_q': 'Ищу в интернете: {query}',
+    'chat.phase.reading': 'Читаю источники…', 'chat.phase.preparing': 'Готовлюсь…', 'chat.phase.thinking': 'Думаю…', 'chat.phase.reasoning': 'Думаю…',
+    'chat.phase.writing': 'Пишу…', 'chat.phase.applying': 'Применяю изменения…', 'chat.phase.repairing': 'Исправляю неудачную правку…',
+    'chat.info.model': 'Модель', 'chat.info.effort': 'Глубина рассуждений', 'chat.info.search': 'Поиск в интернете', 'chat.info.engine': 'Движок', 'chat.info.time': 'Время',
+    'chat.info.duration': 'Длительность', 'chat.info.tokens': 'Токены', 'chat.info.sources': 'Источники', 'chat.info.reasoning': 'Ход рассуждений'
+  }
+});
+
+const PHASES = ['queued', 'searching', 'reading', 'preparing', 'thinking', 'reasoning', 'writing', 'applying', 'repairing'];
+const phaseLabel = (phase, query) => (phase === 'searching' && query ? t('chat.phase.searching_q', { query }) : t(`chat.phase.${PHASES.includes(phase) ? phase : 'thinking'}`));
+const timeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return undefined; } };
+const vmFromMsg = (m) => ({ status: m.status || 'done', text: m.text || '', phase: 'done', reasoning: m.reasoning || '', reasoningMs: m.reasoningMs || 0, sources: m.sources || [], error: m.error || null, truncated: !!m.truncated });
+const sendBody = (p) => ({ text: p.text, attachments: p.attachments || [], model: p.model, effort: p.effort, voice: !!p.voice, tz: timeZone(), autoSearch: setting('autoSearch') !== false });
+
+/** Explains why a message could not be sent (a spent model gets the reset time). */
+function notifySendError(e) {
+  if (e?.code === 'limit') {
+    const { model, resetsAt } = e.extra || {};
+    toast(t('chat.limit_toast', { model: modelLabel(model), time: resetsAt ? fmtDuration(Math.max(0, resetsAt - Date.now())) : '…' }), { type: 'error', ms: 6500 });
+    api.get('/api/models').then(applyPayload).catch(() => {});        // bring the local counters in line with the server
+    return;
+  }
+  reportError(e);
+}
+
+/** Home → first message: creates the chat, sends, opens it. Rejects after telling the person, so the composer keeps the draft. */
+export async function startNewChat(p = {}) {
+  let created = null;
+  try {
+    const r = await api.post('/api/chats', { model: p.model, effort: p.effort });
+    created = r.chat;
+    const sent = await api.post(`/api/chats/${created.id}/messages`, sendBody(p));
+    if (sent?.quota) setQuota(sent.quota);
+  } catch (e) {
+    if (created) api.del(`/api/chats/${created.id}`).catch(() => {});
+    notifySendError(e);
+    throw e;
+  }
+  navigate(`/c/${created.id}`);
+}
+
+export function mountChat(slot, chatId) {
+  let chat = null; let messages = []; let run = null; let panel = null; let projectCount = 0;
+  let sending = false; let destroyed = false; let stick = true; let loadSeq = 0; let smoothUntil = 0;
+  const views = new Map();               // message id → view
+  const knownRuns = new Set();           // runs this view attached to (their account-stream events are not news)
+  const offs = [];
+
+  // ───── DOM ─────
+  const root = h('section', { class: 'chat', dataset: { panel: 'closed' } });
+  const col = h('div', { class: 'chat-col' });
+  const scroller = h('div', { class: 'chat-scroll' }, col);
+  const jump = h('button', { type: 'button', class: 'chat-jump glass', hidden: true, title: t('chat.jump'), 'aria-label': t('chat.jump'), onclick: () => scrollToBottom(true) }, icon('arrow-down', { size: 18 }));
+  const composer = createComposer({ chatId, getChat: () => chat, onSend: send, onStop: stop, isRunning: () => !!run, autofocus: !isTouch(), dropTarget: root });
+  root.append(h('div', { class: 'chat-main' }, scroller, h('div', { class: 'chat-foot' }, jump, composer.el)));
+  slot.replaceChildren(root);
+  composer.setDisabled(t('common.loading'));
+  col.append(h('div', { class: 'chat-skel' }, h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' })));
+
+  const projLabel = h('span', { class: 'lbl' });
+  const projBadge = h('span', { class: 'badge' });
+  const projBtn = h('button', { type: 'button', class: 'btn sm proj-btn', onclick: () => togglePanel() }, icon('layers', { size: 16 }), projLabel, projBadge);
+
+  // ───── scrolling: follow the reply only while the reader is at the bottom ─────
+  const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90;
+  scroller.addEventListener('scroll', () => { if (performance.now() < smoothUntil) return; stick = nearBottom(); jump.hidden = stick; }, { passive: true });
+  function scrollToBottom(smooth = false) {
+    stick = true; jump.hidden = true;
+    if (smooth) smoothUntil = performance.now() + 600;
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+  }
+  const follow = () => { if (stick) scroller.scrollTop = scroller.scrollHeight; };
+  const ro = new ResizeObserver(follow);
+  ro.observe(col);
+
+  // ───── message views ─────
+  const act = (name, title, onclick, cls = '') => iconButton(name, { title, size: 16, cls: `sm act ${cls}`.trim(), onclick });
+  async function doCopy(btn, text) {
+    if (!(await copyText(text))) return;
+    btn.replaceChildren(icon('check', { size: 16 }));
+    setTimeout(() => btn.replaceChildren(icon('copy', { size: 16 })), 1200);
+  }
+  const lastAssistantId = () => { for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'assistant') return messages[i].id; return null; };
+
+  function userView(m) {
+    const text = m.text || '';
+    const long = text.length > 1400 || text.split('\n').length > 14;
+    const textEl = h('div', { class: ['bubble-text', long && 'clamped'] }, text);
+    const more = long ? h('button', { type: 'button', class: 'link-btn bubble-more', onclick: () => { const c = textEl.classList.toggle('clamped'); more.textContent = t(c ? 'chat.show_more' : 'chat.show_less'); } }, t('chat.show_more')) : null;
+    const bubble = text || m.voice ? h('div', { class: 'bubble' }, m.voice && h('span', { class: 'voice-badge', title: t('chat.voice_msg') }, icon('mic', { size: 13 })), textEl, more) : null;
+    const copyBtn = act('copy', t('common.copy'), () => doCopy(copyBtn, text));
+    const editBtn = act('pencil', t('common.edit'), () => startEdit(m, el));
+    const el = h('article', { class: 'msg user', dataset: { id: m.id } },
+      h('div', { class: 'msg-body' }, m.attachments?.length ? attachmentChips(m.attachments, { chatId }) : null, bubble),
+      h('div', { class: 'msg-actions' }, m.edited && h('span', { class: 'edited' }, t('chat.edited')), text && copyBtn, editBtn));
+    return { el, id: m.id, refreshChrome() { editBtn.disabled = !!run || sending; } };
+  }
+
+  function assistantView(first) {
+    let msg = first; let vm = null; let userToggled = false; let timer = 0; let lastSources = null; let lastErr = null; let speakBtn = null;
+    const statusText = h('span', { class: 'a-status-text' });
+    const status = h('div', { class: 'a-status', hidden: true, role: 'status' }, logo({ size: 22, thinking: true }), statusText);
+    const thinkLabel = h('span', { class: 'think-label' });
+    const thinkText = document.createTextNode('');
+    const thinkBody = h('div', { class: 'think-body' }, thinkText);
+    const think = h('details', { class: 'a-think', hidden: true },
+      h('summary', { onclick: () => { userToggled = true; } }, icon('bulb', { size: 15 }), thinkLabel, icon('chevron-down', { size: 14, cls: 'think-chev' })), thinkBody);
+    const body = h('div', { class: 'a-text' });
+    const md = new MarkdownView(body, { sources: [], marker: (mk) => markerCard({ ...mk, chatId }) });
+    const sourcesEl = h('div', { class: 'a-sources', hidden: true });
+    const errEl = h('div', { class: 'a-error', hidden: true });
+    const actions = h('div', { class: 'msg-actions a-actions', hidden: true });
+    const el = h('article', { class: 'msg assistant', dataset: { id: first.id, status: first.status } }, status, think, body, sourcesEl, errEl, actions);
+
+    function paintThink(thinking) {
+      const ms = thinking ? Date.now() - (vm.startedAt || Date.now()) : (vm.reasoningMs || (vm.textStartedAt && vm.startedAt ? vm.textStartedAt - vm.startedAt : 0));
+      const s = Math.max(1, Math.round(ms / 1000));
+      thinkLabel.textContent = thinking ? t('chat.thinking_s', { n: s }) : ms ? t('chat.thought_for', { n: s }) : t('chat.reasoning');
+    }
+    function paintSources(list) {
+      const items = (list || []).filter(s => /^https?:\/\//i.test(s.url || ''));
+      const key = items.map(s => `${s.n}|${s.url}`).join(',');
+      if (key === lastSources) return;
+      lastSources = key;
+      sourcesEl.hidden = !items.length;
+      sourcesEl.replaceChildren(...items.map(s => h('a', { class: 'src-chip', href: s.url, target: '_blank', rel: 'noopener noreferrer', title: s.title || s.url },
+        h('span', { class: 'n' }, s.n), h('span', { class: 'd' }, s.domain || s.url))));
+    }
+    function paintError() {
+      const err = vm.error; const stopped = vm.status === 'stopped';
+      const cut = !!vm.truncated || err?.code === 'interrupted' || err?.code === 'truncated';
+      const isLast = msg.id === lastAssistantId();
+      const key = [vm.status, err?.code, err?.message, cut, isLast, vm.text ? 1 : 0].join('|');
+      if (key === lastErr) return;
+      lastErr = key;
+      errEl.replaceChildren();
+      if (!err && !stopped && !cut) { errEl.hidden = true; return; }
+      errEl.hidden = false; errEl.classList.toggle('soft', !err);
+      const code = err?.code;
+      const btns = [];
+      if (isLast && (cut || stopped)) btns.push(button(t('common.continue'), { variant: 'sm', icon: 'play', onclick: () => doContinue() }));
+      if (isLast && err && !cut && code !== 'limit' && code !== 'not_configured') btns.push(button(t('common.retry'), { variant: 'sm', icon: 'refresh', onclick: () => regenerate() }));
+      if (isLast && (code === 'engines_busy' || code === 'not_configured' || code === 'limit')) btns.push(button(t('chat.try_other'), { variant: 'sm', onclick: () => composer.openModels() }));
+      errEl.append(...[icon(err ? 'alert' : 'info', { size: 16 }), h('span', { class: 'a-error-text' }, err ? errorText({ code, message: err.message }) : t(stopped ? 'chat.stopped' : 'chat.cut_off')),
+        btns.length ? h('div', { class: 'a-error-actions' }, btns) : null].filter(Boolean));
+    }
+    function paintActions() {
+      const isLast = msg.id === lastAssistantId();
+      const hasText = !!(msg.text || '').trim();
+      const speaking = speakingId() === msg.id;
+      const copyBtn = act('copy', t('common.copy'), () => doCopy(copyBtn, replyToCopyText(msg.text)));
+      speakBtn = act(speaking ? 'stop' : 'volume', t(speaking ? 'chat.stop_reading' : 'chat.read_aloud'), () => speak({ id: msg.id, text: msg.text }), speaking ? 'active' : '');
+      actions.replaceChildren(...[hasText && copyBtn, hasText && speakBtn, isLast && !run && !sending && act('refresh', t('chat.regenerate'), () => regenerate()), act('info', t('chat.info'), () => showInfo(msg))].filter(Boolean));
+    }
+    function update(next) {
+      vm = next;
+      const running = vm.status === 'running';
+      el.dataset.status = vm.status;
+      const showStatus = running && (vm.phase !== 'writing' || !vm.text);
+      status.hidden = !showStatus;
+      if (showStatus) statusText.textContent = phaseLabel(vm.phase, vm.query);
+      if (vm.reasoning) {
+        const thinking = running && !vm.text;
+        const atEnd = thinkBody.scrollHeight - thinkBody.scrollTop - thinkBody.clientHeight < 30;
+        think.hidden = false;
+        thinkText.data = vm.reasoning;
+        if (!userToggled) think.open = thinking;
+        if (thinking && atEnd) thinkBody.scrollTop = thinkBody.scrollHeight;
+        paintThink(thinking);
+        if (thinking && !timer) timer = setInterval(() => paintThink(true), 1000);
+        else if (!thinking && timer) { clearInterval(timer); timer = 0; }
+      } else { think.hidden = true; if (timer) { clearInterval(timer); timer = 0; } }
+      md.setOptions({ sources: vm.sources || [] });
+      md.set(vm.text || '', { streaming: running });
+      paintSources(vm.sources);
+      paintError();
+      actions.hidden = running;
+      if (!running) paintActions();
+    }
+    function paintSpeak(id) {
+      if (!speakBtn || vm?.status === 'running') return;
+      const speaking = id === msg.id;
+      speakBtn.classList.toggle('active', speaking);
+      speakBtn.replaceChildren(icon(speaking ? 'stop' : 'volume', { size: 16 }));
+      const label = t(speaking ? 'chat.stop_reading' : 'chat.read_aloud');
+      speakBtn.title = label; speakBtn.setAttribute('aria-label', label);
+    }
+    update(vmFromMsg(msg));
+    return {
+      el, id: first.id, update, paintSpeak, setMsg(m) { msg = m; },
+      refreshChrome() { if (!vm) return; lastErr = null; paintError(); if (vm.status !== 'running') paintActions(); },
+      destroy() { if (timer) clearInterval(timer); }
+    };
+  }
+
+  function makeView(m) { const v = m.role === 'user' ? userView(m) : assistantView(m); views.set(m.id, v); return v; }
+  const refreshChrome = () => { for (const v of views.values()) v.refreshChrome?.(); };
+  function addMessage(m) { messages.push(m); col.append(makeView(m).el); refreshChrome(); }
+  function renderAll() {
+    for (const v of views.values()) v.destroy?.();
+    views.clear();
+    col.replaceChildren(...messages.map((m, i) => { const v = makeView(m); if (i < messages.length - 6) v.el.classList.add('cv'); return v.el; }));
+    refreshChrome();
+  }
+  function replaceView(oldId, m) {
+    const old = views.get(oldId);
+    const v = makeView(m);
+    if (old) { old.el.replaceWith(v.el); old.destroy?.(); if (oldId !== m.id) views.delete(oldId); } else col.append(v.el);
+    refreshChrome();
+  }
+
+  // ───── live run ─────
+  const vmFromRun = () => ({
+    status: 'running', text: liveDisplay(run.base, run.raw, { projectMode: run.projectMode }), phase: run.phase, query: run.query, reasoning: run.reasoning,
+    reasoningMs: run.reasoningMs, startedAt: run.startedAt, textStartedAt: run.textStartedAt, sources: run.sources
+  });
+  const paint = rafThrottle(() => { if (!run) return; views.get(run.msgId)?.update(vmFromRun()); follow(); });
+  function detachRun() { if (run) { run.handle?.close(); paint.cancel(); run = null; } }
+
+  function attachRun(runId, msgId) {
+    detachRun();
+    knownRuns.add(runId);
+    const r = run = { id: runId, msgId, base: '', raw: '', reasoning: '', reasoningMs: 0, sources: [], query: '', phase: 'queued', projectMode: false, startedAt: Date.now(), textStartedAt: 0, handle: null };
+    composer.setRunning(true); panel?.setRunning(true); refreshChrome();
+    const live = (fn) => (d) => { if (run === r) { fn(d || {}); paint(); } };
+    r.handle = openRun(runId, {
+      snapshot: live((d) => {
+        Object.assign(r, { msgId: d.msgId || r.msgId, base: d.base || '', raw: d.raw || '', reasoning: d.reasoning || '', reasoningMs: d.reasoningMs || 0, sources: d.sources || [], query: d.query || '', projectMode: !!d.projectMode, startedAt: d.startedAt || r.startedAt });
+        if (d.phase) r.phase = d.phase;
+        if (r.raw && !r.textStartedAt) r.textStartedAt = Date.now();
+      }),
+      plan: live((d) => { r.projectMode = !!d.projectMode; }),
+      phase: live((d) => { r.phase = d.phase; }),
+      status: live((d) => { if (d.query) r.query = d.query; if (d.phase) r.phase = d.phase; }),
+      sources: live((d) => { r.sources = d.items || []; if (d.query) r.query = d.query; }),
+      reasoning: live((d) => { r.reasoning += d.d || ''; }),
+      text: live((d) => { if (!r.textStartedAt) r.textStartedAt = Date.now(); r.raw += d.d || ''; }),
+      pass: live((d) => { r.base = d.base || ''; r.raw = ''; }),
+      done: (d) => finish(r, d),
+      gone: () => { if (run === r) { run = null; loadChat(); } }
+    });
+  }
+
+  function finish(r, d) {
+    if (run !== r) return;
+    run = null; paint.cancel();
+    const m = d.message;
+    if (d.quota) setQuota(d.quota);
+    if (d.chat) { chat = { ...chat, ...d.chat }; upsertChat(d.chat); }
+    const i = messages.findIndex(x => x.id === m.id);
+    if (i >= 0) messages[i] = m; else messages.push(m);
+    const v = views.get(m.id);
+    if (v) { v.setMsg(m); v.update(vmFromMsg(m)); } else col.append(makeView(m).el);
+    composer.setRunning(false); panel?.setRunning(false);
+    refreshChrome(); follow(); composer.refresh();
+    if (m.project?.changed) refreshProject({ autoOpen: true });
+    if (!isTouch()) composer.focus();
+  }
+
+  // ───── loading ─────
+  async function loadChat() {
+    const seq = ++loadSeq;
+    try {
+      const r = await api.get(`/api/chats/${chatId}`);
+      if (destroyed || seq !== loadSeq) return;
+      chat = r.chat; messages = r.messages || [];
+      detachRun();
+      renderAll(); scrollToBottom(false);
+      upsertChat(r.chat);
+      setProject(r.project);
+      if (r.run?.id) attachRun(r.run.id, [...messages].reverse().find(m => m.role === 'assistant')?.id);
+      composer.setRunning(!!run); panel?.setRunning(!!run);
+      composer.setDisabled(null);
+    } catch (e) {
+      if (destroyed || seq !== loadSeq) return;
+      if (e.status === 404) { toast(errorText(e), { type: 'error' }); navigate('/', { replace: true }); return; }
+      col.replaceChildren(h('div', { class: 'chat-error' }, icon('alert', { size: 22 }), h('p', null, t('chat.load_failed'), ' — ', errorText(e)), button(t('common.retry'), { variant: 'primary', onclick: () => loadChat() })));
+    }
+  }
+
+  // ───── project panel ─────
+  function ensurePanel() {
+    if (panel) return panel;
+    panel = createProjectPanel({ chatId, onClose: () => { root.dataset.panel = 'closed'; syncTopbar(); } });
+    panel.el.classList.add('chat-panel');
+    root.append(panel.el);
+    panel.setRunning(!!run);
+    return panel;
+  }
+  function openPanel(opts = {}) { ensurePanel().open(opts); root.dataset.panel = 'open'; syncTopbar(); }
+  function togglePanel() {
+    if (panel?.isOpen()) { panel.close(); root.dataset.panel = 'closed'; syncTopbar(); } else openPanel({});
+  }
+  function setProject(p) {
+    projectCount = p?.files?.length || 0;
+    if (projectCount) ensurePanel().update({ version: p.version, files: p.files });
+    else panel?.update({ version: p?.version || 0, files: [] });
+    syncTopbar();
+  }
+  async function refreshProject({ autoOpen = false } = {}) {
+    try {
+      const p = await api.get(`/api/chats/${chatId}/project`);
+      if (destroyed) return;
+      const fresh = !panel;
+      setProject(p);
+      if (autoOpen && fresh && projectCount && matchMedia('(min-width: 1100px)').matches) openPanel({ tab: 'preview' });
+    } catch { /* the panel loads its own data when it is opened */ }
+  }
+  function syncTopbar() {
+    const shell = getShell();
+    if (!shell) return;
+    const open = !!panel?.isOpen();
+    projLabel.textContent = t('chat.project'); projBadge.textContent = String(projectCount);
+    projBtn.classList.toggle('active', open); projBtn.setAttribute('aria-pressed', String(open)); projBtn.title = t('chat.project');
+    shell.setTopbar({ title: null, actions: projectCount > 0 || panel ? [projBtn] : [], chatId });
+  }
+
+  // ───── sending, stopping, editing ─────
+  function sendError(e) {
+    if (e?.code === 'busy') { toast(errorText(e), { type: 'error' }); loadChat(); return; }
+    notifySendError(e);
+  }
+  async function send(p) {
+    sending = true; refreshChrome();
+    try {
+      const r = await api.post(`/api/chats/${chatId}/messages`, sendBody(p));
+      if (destroyed) return;
+      addMessage(r.userMessage); addMessage(r.assistant);
+      if (r.quota) setQuota(r.quota);
+      if (r.chat) { chat = { ...chat, ...r.chat }; upsertChat(r.chat); }
+      attachRun(r.runId, r.assistant.id);
+      scrollToBottom(false);
+    } catch (e) { sendError(e); throw e; }
+    finally { sending = false; refreshChrome(); }
+  }
+  async function stop() {
+    if (!run) return;
+    try { await api.post(`/api/runs/${run.id}/stop`); } catch (e) { reportError(e); }
+  }
+  async function regenerate() {
+    if (run || sending) return;
+    sending = true;
+    try {
+      const { model, effort } = composer.selection();
+      const r = await api.post(`/api/chats/${chatId}/regenerate`, { model, effort });
+      const idx = messages.map(m => m.role).lastIndexOf('assistant');
+      const oldId = messages[idx]?.id;
+      if (idx >= 0) messages[idx] = r.assistant; else messages.push(r.assistant);
+      replaceView(oldId, r.assistant);
+      if (r.chat) { chat = { ...chat, ...r.chat }; upsertChat(r.chat); }
+      attachRun(r.runId, r.assistant.id);
+      scrollToBottom(false);
+    } catch (e) { sendError(e); }
+    finally { sending = false; refreshChrome(); }
+  }
+  async function doContinue() {
+    if (run || sending) return;
+    sending = true;
+    try {
+      const r = await api.post(`/api/chats/${chatId}/continue`);
+      const idx = messages.findIndex(m => m.id === r.assistant.id);
+      if (idx >= 0) messages[idx] = r.assistant;
+      const v = views.get(r.assistant.id);
+      if (v) { v.setMsg(r.assistant); v.update(vmFromMsg(r.assistant)); }
+      attachRun(r.runId, r.assistant.id);
+      scrollToBottom(false);
+    } catch (e) { sendError(e); }
+    finally { sending = false; refreshChrome(); }
+  }
+  function startEdit(m, art) {
+    if (run || sending || art.classList.contains('editing')) return;
+    const ta = h('textarea', { class: 'textarea edit-ta', rows: 3, value: m.text || '', 'aria-label': t('common.edit') });
+    autosize(ta, 320);
+    const close = () => { editor.remove(); art.classList.remove('editing'); };
+    const save = async () => {
+      const text = ta.value.trim();
+      if (!text && !m.attachments?.length) return;
+      if (text === (m.text || '')) { close(); return; }
+      saveBtn.disabled = true;
+      try { await editMessage(m, text); } finally { saveBtn.disabled = false; }
+    };
+    const saveBtn = button(t('chat.save_resend'), { variant: 'primary sm', onclick: save });
+    const editor = h('div', { class: 'editor' }, ta, h('div', { class: 'editor-actions' }, button(t('common.cancel'), { variant: 'ghost sm', onclick: close }), saveBtn));
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); }
+      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+    });
+    art.classList.add('editing');
+    art.querySelector('.msg-body').append(editor);
+    ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  }
+  async function editMessage(m, text) {
+    sending = true;
+    try {
+      const { model, effort } = composer.selection();
+      const r = await api.post(`/api/chats/${chatId}/messages/${m.id}/edit`, { text, attachments: (m.attachments || []).map(a => a.id), model, effort });
+      const i = messages.findIndex(x => x.id === m.id);
+      messages = [...messages.slice(0, Math.max(0, i)), r.userMessage, r.assistant];
+      renderAll(); scrollToBottom(false);
+      if (r.quota) setQuota(r.quota);
+      if (r.chat) { chat = { ...chat, ...r.chat }; upsertChat(r.chat); }
+      attachRun(r.runId, r.assistant.id);
+      refreshProject();                              // the project was rolled back to the state before this message
+    } catch (e) { sendError(e); }
+    finally { sending = false; refreshChrome(); }
+  }
+
+  function showInfo(m) {
+    const rows = [];
+    const add = (k, v) => { if (v != null && v !== '') rows.push(h('div', { class: 'info-row' }, h('span', { class: 'k' }, k), h('span', { class: 'v' }, v))); };
+    add(t('chat.info.model'), m.model ? modelLabel(m.model) : '');
+    add(t('chat.info.effort'), m.effort ? t(`models.effort.${m.effort}`) : '');
+    add(t('chat.info.search'), m.search ? [m.search.mode, m.search.reason].filter(Boolean).join(' — ') : '');
+    add(t('chat.info.engine'), m.route?.label || m.route?.model);
+    add(t('chat.info.time'), m.at ? `${fmtDate(m.at)} ${fmtClock(m.at)}` : '');
+    add(t('chat.info.duration'), m.ms ? fmtDuration(m.ms) : '');
+    if (m.usage) add(t('chat.info.tokens'), Object.entries(m.usage).filter(([, v]) => typeof v === 'number').map(([k, v]) => `${k} ${v}`).join(' · '));
+    if (m.sources?.length) add(t('chat.info.sources'), String(m.sources.length));
+    openModal({
+      title: t('chat.info'), size: 'narrow',
+      content: h('div', { class: 'info' }, rows, m.reasoning ? h('details', { class: 'info-think' }, h('summary', null, t('chat.info.reasoning')), h('pre', null, m.reasoning)) : null)
+    });
+  }
+
+  // ───── wiring ─────
+  offs.push(
+    on('project:open', ({ chatId: cid, path, tab } = {}) => { if (cid === chatId) openPanel({ path, tab }); }),
+    on('project:changed', ({ chatId: cid } = {}) => { if (cid === chatId) refreshProject(); }),
+    on('chat:reload', ({ chatId: cid } = {}) => { if (cid === chatId) loadChat(); }),
+    on('composer:fill', ({ text, chatId: cid } = {}) => { if (cid && cid !== chatId) return; composer.setText(text ?? ''); composer.focus(); }),
+    on('voice:speaking', ({ id } = {}) => views.forEach(v => v.paintSpeak?.(id))),
+    on('run', ({ chatId: cid, runId, status } = {}) => {            // a run started or finished somewhere else (another tab, device, live voice)
+      if (cid !== chatId || sending || destroyed || knownRuns.has(runId)) return;
+      if (status === 'started' || status === 'finished') loadChat();
+    }),
+    onLang(() => { renderAll(); if (run) paint(); composer.refresh(); syncTopbar(); jump.title = t('chat.jump'); }));
+
+  syncTopbar();
+  loadChat();
+
+  return {
+    destroy() {
+      destroyed = true; detachRun(); ro.disconnect();
+      offs.forEach(f => f());
+      for (const v of views.values()) v.destroy?.();
+      composer.destroy(); panel?.destroy(); root.remove();
+    }
+  };
+}

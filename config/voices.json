@@ -1,0 +1,7 @@
+{
+  "_help": "The two voices Cairn speaks with: one male and one female, both official Fish Audio voices. reference_id is the long hex string at the end of a voice's page address on https://fish.audio. Nothing else is offered or accepted (docs/VOICE.md). To use other voices, copy this file to config/voices.local.json and change the entries; keep one male and one female.",
+  "voices": [
+    { "reference_id": "536d3a5e000945adb7038665781a4aca", "name": "Ethan", "gender": "male" },
+    { "reference_id": "e3cd384158934cc9a01029cd7d278634", "name": "Laura", "gender": "female" }
+  ]
+}

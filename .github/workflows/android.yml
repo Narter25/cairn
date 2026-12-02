@@ -1,0 +1,228 @@
+name: Android APK
+
+# Builds the Android app (a thin shell around the web app: no server and no API keys inside).
+#   * push to main / manual run  -> a test build, downloadable from the run page ("Artifacts")
+#   * push of a tag like v1.0.0  -> a release build; it is published under "Releases" as cairn.apk
+# Settings (Settings -> Secrets and variables -> Actions), see docs/ANDROID.md:
+#   variable CAIRN_SERVER_URL                   the https address of your Cairn server
+#   secrets  KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD   your permanent signing key
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    name: Build and check the APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check the settings and work out the version
+        id: cfg
+        env:
+          SERVER_URL: ${{ vars.CAIRN_SERVER_URL }}
+        run: |
+          set -eu
+          is_tag=false
+          case "$GITHUB_REF" in refs/tags/v*) is_tag=true ;; esac
+
+          if [ "$is_tag" = true ]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION="$(jq -r .version package.json)"; fi
+          re='^([0-9]+)\.([0-9]+)\.([0-9]+)$'
+          if ! [[ "$VERSION" =~ $re ]]; then
+            echo "::error::Тег релиза должен выглядеть как v1.2.3 (три числа через точки), а получилось: $VERSION"
+            exit 1
+          fi
+          CODE=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
+          NAME="$VERSION"
+          if [ "$is_tag" != true ]; then NAME="$VERSION-dev.$GITHUB_RUN_NUMBER"; fi
+
+          URL="${SERVER_URL:-}"
+          URL="${URL%/}"
+          ure='^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^[:space:]]*)?$'
+          if [ -z "$URL" ]; then
+            if [ "$is_tag" = true ]; then
+              echo "::error::Не задан адрес сервера. Откройте Settings → Secrets and variables → Actions → вкладка Variables и создайте переменную CAIRN_SERVER_URL со значением вида https://имя.alwaysdata.net (инструкция: docs/ANDROID.md)."
+              exit 1
+            fi
+            echo "::warning::Переменная CAIRN_SERVER_URL не задана: приложение при первом запуске спросит адрес сервера."
+          elif ! [[ "$URL" =~ $ure ]]; then
+            echo "::error::CAIRN_SERVER_URL должна выглядеть как https://имя.сайт (только https, без пробелов, логина и пароля)."
+            exit 1
+          fi
+          {
+            echo "is_tag=$is_tag"
+            echo "version=$VERSION"
+            echo "version_name=$NAME"
+            echo "version_code=$CODE"
+            echo "server_url=$URL"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Prepare the signing key
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          IS_TAG: ${{ steps.cfg.outputs.is_tag }}
+        run: |
+          set -eu
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            KS="$RUNNER_TEMP/cairn-release.keystore"
+            if ! printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KS" 2> /dev/null || [ ! -s "$KS" ]; then
+              echo "::error::Секрет KEYSTORE_BASE64 не удалось расшифровать (base64). Создайте его заново, как описано в docs/ANDROID.md."
+              exit 1
+            fi
+            echo "KEYSTORE_FILE=$KS" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$IS_TAG" = true ]; then
+            echo "::error::Для публичного релиза нужна ваша постоянная подпись, а секреты KEYSTORE_BASE64 и KEYSTORE_PASSWORD не заданы. Без неё каждое обновление придётся ставить поверх с удалением старой версии. Инструкция: docs/ANDROID.md, раздел «Ключ подписи»."
+            exit 1
+          else
+            echo "::warning::Секреты подписи не заданы: сборка подписана временным отладочным ключом. Годится, чтобы попробовать на своём телефоне, но не для раздачи."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Android SDK components
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKM="$(command -v sdkmanager || true)"
+          if [ -z "$SDKM" ] && [ -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"; fi
+          if [ -n "$SDKM" ]; then
+            yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+            "$SDKM" "platforms;android-34" "build-tools;34.0.0" || echo "::warning::sdkmanager не смог доустановить компоненты, Gradle попробует сам."
+          else
+            echo "::warning::sdkmanager не найден, полагаемся на Gradle."
+          fi
+
+      - name: Build the APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SERVER_URL: ${{ steps.cfg.outputs.server_url }}
+          VERSION_NAME: ${{ steps.cfg.outputs.version_name }}
+          VERSION_CODE: ${{ steps.cfg.outputs.version_code }}
+        run: |
+          gradle -p android assembleRelease --no-daemon --stacktrace \
+            -PcairnServerUrl="$SERVER_URL" \
+            -PcairnVersionName="$VERSION_NAME" \
+            -PcairnVersionCode="$VERSION_CODE"
+
+      - name: Check the signature, look for secrets, collect the files
+        env:
+          SIGNED: ${{ steps.sign.outputs.signed }}
+          VERSION: ${{ steps.cfg.outputs.version_name }}
+        run: |
+          set -eu
+          mapfile -t apks < <(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | sort)
+          if [ "${#apks[@]}" -ne 1 ]; then
+            echo "::error::Ожидался ровно один APK в android/app/build/outputs/apk/release, найдено: ${#apks[@]}"
+            ls -l android/app/build/outputs/apk/release || true
+            exit 1
+          fi
+          OUT="$RUNNER_TEMP/out"
+          mkdir -p "$OUT"
+          cp "${apks[0]}" "$OUT/cairn.apk"
+
+          # Who signed it. The certificate fingerprint is public, it is safe to print.
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK/build-tools" -name apksigner -type f 2> /dev/null | sort -V | tail -n 1)"
+          CERT=""
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$OUT/cairn.apk" | tee "$RUNNER_TEMP/sig.txt"
+            CERT="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/sig.txt" | head -n 1)"
+            if [ "$SIGNED" = true ] && grep -qi 'Android Debug' "$RUNNER_TEMP/sig.txt"; then
+              echo "::error::APK подписан отладочным ключом, хотя ключ релиза задан. Публиковать такую сборку нельзя."
+              exit 1
+            fi
+          else
+            echo "::warning::apksigner не найден, подпись не проверена."
+          fi
+
+          # No key, key store, .env or personal address may have ended up inside the APK.
+          rm -rf "$RUNNER_TEMP/unpacked"
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          unzip -q "$OUT/cairn.apk" -d "$RUNNER_TEMP/unpacked"
+          node tools/publish-check.js --dir "$RUNNER_TEMP/unpacked"
+
+          (cd "$OUT" && sha256sum cairn.apk > cairn.apk.sha256 && cat cairn.apk.sha256)
+          SHA="$(cut -d ' ' -f 1 "$OUT/cairn.apk.sha256")"
+          {
+            echo "## Cairn $VERSION для Android / for Android"
+            echo
+            echo '**Установка.** Скачайте `cairn.apk` на телефон и откройте файл; Android попросит разрешить установку из этого источника. Приложение только подключается к серверу Cairn: ключей и данных в нём нет.'
+            echo
+            echo '**Install.** Download `cairn.apk` to your phone and open it; Android will ask you to allow installs from this source. The app only connects to a Cairn server and holds no keys or data.'
+            echo
+            echo "- SHA-256 файла / file: \`$SHA\`"
+            if [ -n "$CERT" ]; then echo "- SHA-256 сертификата подписи / signing certificate: \`$CERT\`"; fi
+          } > "$OUT/release-notes.md"
+
+          {
+            echo "### APK собран"
+            echo
+            echo "- версия: \`$VERSION\`"
+            echo "- подпись ключом релиза: $( [ "$SIGNED" = true ] && echo да || echo 'нет (отладочный ключ, не для раздачи)' )"
+            echo "- размер: $(du -h "$OUT/cairn.apk" | cut -f 1)"
+            echo "- проверка на секреты внутри APK: пройдена"
+            if [ -n "$CERT" ]; then echo "- SHA-256 сертификата подписи: \`$CERT\`"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cairn-apk
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish the release
+    needs: apk
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cairn-apk
+          path: dist
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          ls -l dist
+          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/cairn.apk dist/cairn.apk.sha256 --clobber --repo "$REPO"
+          else
+            gh release create "$TAG" dist/cairn.apk dist/cairn.apk.sha256 \
+              --repo "$REPO" --verify-tag --title "Cairn $TAG" \
+              --notes-file dist/release-notes.md --generate-notes
+          fi

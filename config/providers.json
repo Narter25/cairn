@@ -1,0 +1,59 @@
+{
+  "google": {
+    "label": "Google AI Studio",
+    "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "keyEnv": "GEMINI_API_KEY",
+    "dialect": "gemini",
+    "signup": "https://aistudio.google.com/apikey",
+    "note": "Free tier: Gemma 4 ~14,400 req/day, Flash-Lite ~500/day, Flash ~20/day (per project; no card). Free-tier prompts may be used by Google to improve products."
+  },
+  "groq": {
+    "label": "Groq",
+    "baseUrl": "https://api.groq.com/openai/v1",
+    "keyEnv": "GROQ_API_KEY",
+    "dialect": "groq",
+    "signup": "https://console.groq.com/keys",
+    "note": "Free tier: ~1,000 req/day per model but only ~8,000 tokens/minute, so it serves short requests only. Also gives free Whisper speech recognition."
+  },
+  "nvidia": {
+    "label": "NVIDIA NIM (build.nvidia.com)",
+    "baseUrl": "https://integrate.api.nvidia.com/v1",
+    "keyEnv": "NVIDIA_API_KEY",
+    "dialect": "openai",
+    "signup": "https://build.nvidia.com/",
+    "note": "Free developer endpoints for DeepSeek, GLM, Kimi, Nemotron, Gemma (~40 req/min, no card). Prototyping terms. Some new models may hang or 404 on free accounts, so Cairn uses time-outs and fails over."
+  },
+  "openrouter": {
+    "label": "OpenRouter",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "keyEnv": "OPENROUTER_API_KEY",
+    "dialect": "openrouter",
+    "signup": "https://openrouter.ai/keys",
+    "headers": { "X-Title": "Cairn" },
+    "note": "Free ':free' models: ~20 req/min, ~200 req/day per account (more after a small credit purchase). The roster rotates."
+  },
+  "mistral": {
+    "label": "Mistral",
+    "baseUrl": "https://api.mistral.ai/v1",
+    "keyEnv": "MISTRAL_API_KEY",
+    "dialect": "openai",
+    "signup": "https://console.mistral.ai/api-keys",
+    "note": "Free 'Experiment' mode, no card, limits not published. Free-mode data may be used for training unless you opt out in the admin panel."
+  },
+  "deepseek": {
+    "label": "DeepSeek (official API)",
+    "baseUrl": "https://api.deepseek.com",
+    "keyEnv": "DEEPSEEK_API_KEY",
+    "dialect": "deepseek",
+    "signup": "https://platform.deepseek.com/api_keys",
+    "note": "Paid but very cheap (cents per million tokens). A few dollars of credit lasts a long time and gives the most reliable top-tier fallback."
+  },
+  "cerebras": {
+    "label": "Cerebras",
+    "baseUrl": "https://api.cerebras.ai/v1",
+    "keyEnv": "CEREBRAS_API_KEY",
+    "dialect": "openai",
+    "signup": "https://cloud.cerebras.ai/",
+    "note": "Requires a verified card (the free tier was replaced by a trial credit). Optional."
+  }
+}
