@@ -79,7 +79,7 @@ const NAME_RULES = [
   [/^certs\//, () => true, 'содержимое папки certs/'],
   [/\.(log|tar\.gz|tgz)$/i, () => true, 'журнал или архив'],
   [/(^|\/)\.gradle\//, () => true, 'кэш Gradle'],
-  [/(^|\/)android\/(app\/)?build\//, () => true, 'результаты сборки Android'],
+  [/^android\/(app\/)?build\//, () => true, 'результаты сборки Android'], // только в корне проекта: в самом APK лежит служебный META-INF/com/android/build/…
   [/\.(apk|aab)$/i, () => true, 'готовый APK/AAB (его место — в релизах GitHub, не в репозитории)']
 ];
 
