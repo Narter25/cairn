@@ -15,6 +15,9 @@
     <string name="save_failed">Не удалось сохранить файл</string>
     <string name="download_unsupported">Эту загрузку нельзя сохранить из приложения</string>
     <string name="mic_denied">Доступ к микрофону не разрешён</string>
+    <string name="notify_channel">Ответы</string>
+    <string name="notify_channel_desc">Уведомление, когда ответ готов, а Cairn свёрнут</string>
+    <string name="notify_denied">Уведомления для Cairn выключены. Включите их в настройках Android.</string>
     <string name="ok">OK</string>
     <string name="cancel">Отмена</string>
 </resources>

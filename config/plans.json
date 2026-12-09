@@ -1,0 +1,21 @@
+{
+  "currency": "XTR",
+  "days": { "month": 30, "year": 365 },
+  "graceHours": 6,
+  "plans": [
+    {
+      "id": "waypoint",
+      "name": "Waypoint",
+      "unlocks": ["topaz"],
+      "tagline": { "en": "Topaz for everyday development", "ru": "Topaz для ежедневной разработки" },
+      "prices": { "month": 25, "year": 250 }
+    },
+    {
+      "id": "summit",
+      "name": "Summit",
+      "unlocks": ["topaz", "sapphire"],
+      "tagline": { "en": "Topaz and the Sapphire flagship", "ru": "Topaz и флагман Sapphire" },
+      "prices": { "month": 75, "year": 750 }
+    }
+  ]
+}

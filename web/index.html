@@ -15,8 +15,35 @@
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <script src="/js/theme-boot.js"></script>
+<script src="/js/early.js"></script>
 <link rel="preload" href="/fonts/inter-Regular.woff" as="font" type="font/woff" crossorigin>
 <link rel="preload" href="/fonts/lora.woff" as="font" type="font/woff" crossorigin>
+<!-- every script of the first screen is requested at once instead of one level of imports at a time (test/web.test.js keeps this list complete) -->
+<link rel="modulepreload" href="/js/main.js">
+<link rel="modulepreload" href="/js/api.js">
+<link rel="modulepreload" href="/js/attachments.js">
+<link rel="modulepreload" href="/js/i18n.js">
+<link rel="modulepreload" href="/js/logo.js">
+<link rel="modulepreload" href="/js/notify.js">
+<link rel="modulepreload" href="/js/pwa.js">
+<link rel="modulepreload" href="/js/state.js">
+<link rel="modulepreload" href="/js/ui.js">
+<link rel="modulepreload" href="/js/viewport.js">
+<link rel="modulepreload" href="/js/views/auth.js">
+<link rel="modulepreload" href="/js/views/chat.js">
+<link rel="modulepreload" href="/js/views/home.js">
+<link rel="modulepreload" href="/js/views/settings.js">
+<link rel="modulepreload" href="/js/views/shared.js">
+<link rel="modulepreload" href="/js/views/shell.js">
+<link rel="modulepreload" href="/js/voice.js">
+<link rel="modulepreload" href="/js/audio.js">
+<link rel="modulepreload" href="/js/highlight.js">
+<link rel="modulepreload" href="/js/markdown.js">
+<link rel="modulepreload" href="/js/shared/protocol.js">
+<link rel="modulepreload" href="/js/views/billing.js">
+<link rel="modulepreload" href="/js/views/composer.js">
+<link rel="modulepreload" href="/js/views/models.js">
+<link rel="modulepreload" href="/js/views/project.js">
 <link rel="stylesheet" href="/css/fonts.css">
 <link rel="stylesheet" href="/css/base.css">
 <link rel="stylesheet" href="/css/markdown.css">
@@ -26,6 +53,7 @@
 <link rel="stylesheet" href="/css/attach.css">
 <link rel="stylesheet" href="/css/voice.css">
 <link rel="stylesheet" href="/css/settings.css">
+<link rel="stylesheet" href="/css/billing.css">
 </head>
 <body>
 <div id="app"><div class="boot" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" class="logo animated" viewBox="0 0 48 48" width="72" height="72" aria-hidden="true"><defs><mask id="lgboot-0" maskUnits="userSpaceOnUse" x="-4" y="-4" width="56" height="56"><rect x="-4" y="-4" width="56" height="56" fill="#fff"/><path d="M24 3.7C30.7 3.7 31.3 19.24 24 24.7C16.7 19.24 17.3 3.7 24 3.7Z" transform="rotate(96 24 24)" fill="#000" stroke="#000" stroke-width="2.6" stroke-linejoin="round"/></mask><mask id="lgboot-1" maskUnits="userSpaceOnUse" x="-4" y="-4" width="56" height="56"><rect x="-4" y="-4" width="56" height="56" fill="#fff"/><path d="M24 3.7C30.7 3.7 31.3 19.24 24 24.7C16.7 19.24 17.3 3.7 24 3.7Z" transform="rotate(168 24 24)" fill="#000" stroke="#000" stroke-width="2.6" stroke-linejoin="round"/></mask><mask id="lgboot-2" maskUnits="userSpaceOnUse" x="-4" y="-4" width="56" height="56"><rect x="-4" y="-4" width="56" height="56" fill="#fff"/><path d="M24 3.7C30.7 3.7 31.3 19.24 24 24.7C16.7 19.24 17.3 3.7 24 3.7Z" transform="rotate(240 24 24)" fill="#000" stroke="#000" stroke-width="2.6" stroke-linejoin="round"/></mask><mask id="lgboot-3" maskUnits="userSpaceOnUse" x="-4" y="-4" width="56" height="56"><rect x="-4" y="-4" width="56" height="56" fill="#fff"/><path d="M24 3.7C30.7 3.7 31.3 19.24 24 24.7C16.7 19.24 17.3 3.7 24 3.7Z" transform="rotate(312 24 24)" fill="#000" stroke="#000" stroke-width="2.6" stroke-linejoin="round"/></mask><mask id="lgboot-4" maskUnits="userSpaceOnUse" x="-4" y="-4" width="56" height="56"><rect x="-4" y="-4" width="56" height="56" fill="#fff"/><path d="M24 3.7C30.7 3.7 31.3 19.24 24 24.7C16.7 19.24 17.3 3.7 24 3.7Z" transform="rotate(24 24 24)" fill="#000" stroke="#000" stroke-width="2.6" stroke-linejoin="round"/></mask></defs><g class="spin"><g class="p" style="--i:0" mask="url(#lgboot-0)"><path d="M24 3.7C30.7 3.7 31.3 19.24 24 24.7C16.7 19.24 17.3 3.7 24 3.7Z" transform="rotate(24 24 24)" fill="var(--logo-1)"/></g><g class="p" style="--i:1" mask="url(#lgboot-1)"><path d="M24 3.7C30.7 3.7 31.3 19.24 24 24.7C16.7 19.24 17.3 3.7 24 3.7Z" transform="rotate(96 24 24)" fill="var(--logo-2)"/></g><g class="p" style="--i:2" mask="url(#lgboot-2)"><path d="M24 3.7C30.7 3.7 31.3 19.24 24 24.7C16.7 19.24 17.3 3.7 24 3.7Z" transform="rotate(168 24 24)" fill="var(--logo-3)"/></g><g class="p" style="--i:3" mask="url(#lgboot-3)"><path d="M24 3.7C30.7 3.7 31.3 19.24 24 24.7C16.7 19.24 17.3 3.7 24 3.7Z" transform="rotate(240 24 24)" fill="var(--logo-4)"/></g><g class="p" style="--i:4" mask="url(#lgboot-4)"><path d="M24 3.7C30.7 3.7 31.3 19.24 24 24.7C16.7 19.24 17.3 3.7 24 3.7Z" transform="rotate(312 24 24)" fill="var(--logo-5)"/></g></g></svg></div></div>

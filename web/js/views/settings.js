@@ -6,13 +6,14 @@ import { api } from '../api.js';
 import { S, on, settings, updateSettings, mergeUser, signOut, quotaView, currentModelId, currentEffort, modelById } from '../state.js';
 import { logo } from '../logo.js';
 import { speak, stopSpeaking, speakingId } from '../voice.js';
-import { refreshPushState, enablePush, disablePush, sendTestPush, pushState } from '../notify.js';
+import { refreshPushState, enablePush, disablePush, sendTestPush, pushState, inApp } from '../notify.js';
 import { openVerifyEmail } from './auth.js';
 import { gems } from './models.js';
+import { openPlans, planOf } from './billing.js';
 
 register({
   en: {
-    'set.tab.profile': 'Profile', 'set.tab.appearance': 'Appearance', 'set.tab.chat': 'Chat', 'set.tab.voice': 'Voice', 'set.tab.notifications': 'Notifications', 'set.tab.security': 'Security', 'set.tab.about': 'About',
+    'set.tab.profile': 'Profile', 'set.tab.plan': 'Plan', 'set.plan_none': 'No active plan', 'set.plan_choose': 'Choose a plan', 'set.plan_renew': 'Renew or upgrade', 'set.plan_until': 'Until {date}', 'set.plan_locked': 'Locked', 'set.plan_d': 'Topaz and Sapphire are paid. Pay in Telegram Stars; the plan switches on by itself.', 'set.tab.appearance': 'Appearance', 'set.tab.chat': 'Chat', 'set.tab.voice': 'Voice', 'set.tab.notifications': 'Notifications', 'set.tab.security': 'Security', 'set.tab.about': 'About',
     'set.saved': 'Saved', 'set.photo': 'Photo', 'set.photo_change': 'Change photo', 'set.photo_remove': 'Remove', 'set.photo_hint': 'A square crop from the middle of the picture is used.',
     'set.account': 'Account', 'set.username': 'Username', 'set.email': 'E-mail', 'set.birth': 'Date of birth', 'set.current_password': 'Current password', 'set.email_pw_hint': 'Enter your password to change the e-mail address.',
     'set.email_confirmed': 'Confirmed', 'set.email_unconfirmed': 'Not confirmed', 'set.email_pending': 'Waiting for confirmation: {email}', 'set.confirm': 'Confirm', 'set.email_sent': 'We sent a code to the new address.',
@@ -30,6 +31,7 @@ register({
     'set.voice_loading': 'Loading voices…', 'set.voice_failed': 'Could not load the voice list.',
     'set.push': 'Push notifications', 'set.push_d': 'Get a notification when a reply is ready while this app is in the background.', 'set.push_on': 'On this device', 'set.push_unsupported': 'This browser does not support push notifications.',
     'set.push_insecure': 'Push notifications need HTTPS (or localhost). Open the app over a secure address.', 'set.push_blocked': 'Notifications are blocked for this site. Allow them in the browser settings, then try again.',
+    'set.push_app_d': 'A notification when a reply is ready while the app is in the background. It works as long as Android keeps the app running.', 'set.push_app_old': 'Update the Cairn app (version 1.1 or later) to get notifications.', 'set.test_app': 'Switch to another app now: the test notification arrives in 5 seconds.',
     'set.sound': 'Sound', 'set.sound_d': 'A short chime when a reply finishes in another chat.', 'set.test_push': 'Send a test notification', 'set.test_sent': 'Test notification sent.', 'set.test_none': 'No device is subscribed yet. Turn push on first.',
     'set.signin_mail': 'Sign-in alerts', 'set.signin_mail_d': 'We e-mail you when your account is signed in to from a browser or device it has not seen before.', 'set.signin_mail_off': 'E-mail is not configured on this server, so sign-in alerts are not sent.',
     'set.password': 'Change password', 'set.new_password': 'New password', 'set.repeat_password': 'Repeat new password', 'set.password_hint': 'At least 8 characters. Other devices will be signed out.', 'set.password_mismatch': 'The passwords do not match.',
@@ -40,7 +42,7 @@ register({
     'set.about_by': 'by {company}', 'set.version': 'Version {v}', 'set.per_window': '{n} messages per {h} h', 'set.models': 'Models', 'set.shortcuts': 'Keyboard', 'set.sc_search': 'Search chats', 'set.sc_new': 'New chat', 'set.sc_send': 'Send', 'set.sc_line': 'New line', 'set.sc_close': 'Close a window', 'set.credits': 'Typefaces: Inter and Lora, under the SIL Open Font License.'
   },
   ru: {
-    'set.tab.profile': 'Профиль', 'set.tab.appearance': 'Оформление', 'set.tab.chat': 'Чат', 'set.tab.voice': 'Голос', 'set.tab.notifications': 'Уведомления', 'set.tab.security': 'Безопасность', 'set.tab.about': 'О приложении',
+    'set.tab.profile': 'Профиль', 'set.tab.plan': 'Тариф', 'set.plan_none': 'Нет активного тарифа', 'set.plan_choose': 'Выбрать тариф', 'set.plan_renew': 'Продлить или улучшить', 'set.plan_until': 'До {date}', 'set.plan_locked': 'Закрыто', 'set.plan_d': 'Topaz и Sapphire платные. Оплата в Telegram Stars; тариф включается сам.', 'set.tab.appearance': 'Оформление', 'set.tab.chat': 'Чат', 'set.tab.voice': 'Голос', 'set.tab.notifications': 'Уведомления', 'set.tab.security': 'Безопасность', 'set.tab.about': 'О приложении',
     'set.saved': 'Сохранено', 'set.photo': 'Фото', 'set.photo_change': 'Изменить фото', 'set.photo_remove': 'Убрать', 'set.photo_hint': 'Берётся квадрат из середины изображения.',
     'set.account': 'Аккаунт', 'set.username': 'Имя пользователя', 'set.email': 'E-mail', 'set.birth': 'Дата рождения', 'set.current_password': 'Текущий пароль', 'set.email_pw_hint': 'Введите пароль, чтобы сменить адрес e-mail.',
     'set.email_confirmed': 'Подтверждён', 'set.email_unconfirmed': 'Не подтверждён', 'set.email_pending': 'Ждём подтверждения: {email}', 'set.confirm': 'Подтвердить', 'set.email_sent': 'Мы отправили код на новый адрес.',
@@ -58,6 +60,7 @@ register({
     'set.voice_loading': 'Загрузка голосов…', 'set.voice_failed': 'Не удалось загрузить список голосов.',
     'set.push': 'Push-уведомления', 'set.push_d': 'Уведомление, когда ответ готов, а приложение свёрнуто.', 'set.push_on': 'На этом устройстве', 'set.push_unsupported': 'Этот браузер не поддерживает push-уведомления.',
     'set.push_insecure': 'Для push-уведомлений нужен HTTPS (или localhost). Откройте приложение по защищённому адресу.', 'set.push_blocked': 'Уведомления для этого сайта заблокированы. Разрешите их в настройках браузера и повторите.',
+    'set.push_app_d': 'Уведомление, когда ответ готов, а приложение свёрнуто. Работает, пока Android держит приложение запущенным.', 'set.push_app_old': 'Обновите приложение Cairn (версия 1.1 или новее), чтобы получать уведомления.', 'set.test_app': 'Теперь переключитесь в другое приложение: тестовое уведомление придёт через 5 секунд.',
     'set.sound': 'Звук', 'set.sound_d': 'Короткий сигнал, когда ответ завершился в другом чате.', 'set.test_push': 'Отправить тестовое уведомление', 'set.test_sent': 'Тестовое уведомление отправлено.', 'set.test_none': 'Ни одно устройство пока не подписано. Сначала включите push.',
     'set.signin_mail': 'Уведомления о входе', 'set.signin_mail_d': 'Мы пишем вам на e-mail, когда в аккаунт входят с браузера или устройства, которых он раньше не видел.', 'set.signin_mail_off': 'Почта на сервере не настроена, поэтому уведомления о входе не отправляются.',
     'set.password': 'Смена пароля', 'set.new_password': 'Новый пароль', 'set.repeat_password': 'Повторите новый пароль', 'set.password_hint': 'Не короче 8 символов. Другие устройства будут отключены.', 'set.password_mismatch': 'Пароли не совпадают.',
@@ -265,7 +268,7 @@ function voiceTab(cx) {
 
 function notificationsTab(cx) {
   const s = settings();
-  const msg = { insecure: 'set.push_insecure', unsupported: 'set.push_unsupported', blocked: 'set.push_blocked' };
+  const msg = { insecure: 'set.push_insecure', unsupported: 'set.push_unsupported', blocked: 'set.push_blocked', app_old: 'set.push_app_old' };
   const push = switchEl({ checked: false, label: t('set.push'), onChange: async (v) => {
     push.disabled = true;
     try {
@@ -276,7 +279,11 @@ function notificationsTab(cx) {
   const hint = h('div', { class: 'snote-host' });
   const testBtn = button(t('set.test_push'), { variant: 'sm', icon: 'bell', onclick: async () => {
     setBusy(testBtn, true);
-    try { const r = await sendTestPush(); toast(r?.sent || r?.termux ? t('set.test_sent') : t('set.test_none'), { type: r?.sent || r?.termux ? 'success' : 'info' }); }
+    try {
+      const r = await sendTestPush();
+      if (r?.app) toast(t('set.test_app'), { type: 'info', ms: 5200 });
+      else toast(r?.sent || r?.termux ? t('set.test_sent') : t('set.test_none'), { type: r?.sent || r?.termux ? 'success' : 'info' });
+    }
     catch (e) { toast(errorText(e), { type: 'error' }); } finally { setBusy(testBtn, false); }
   } });
   const testRow = h('div', { class: 'srow tools', hidden: true }, testBtn);
@@ -290,9 +297,30 @@ function notificationsTab(cx) {
   const sound = switchEl({ checked: s.notifySound !== false, label: t('set.sound'), onChange: (v) => save({ notifySound: v }) });
   void cx;
   return [
-    section(null, card(row(t('set.push'), t('set.push_d'), push, { inline: true }), testRow), hint),
+    section(null, card(row(t('set.push'), inApp ? t('set.push_app_d') : t('set.push_d'), push, { inline: true }), testRow), hint),
     section(null, card(row(t('set.sound'), t('set.sound_d'), sound, { inline: true }))),
     section(null, card(row(t('set.signin_mail'), S.features.mail ? t('set.signin_mail_d') : t('set.signin_mail_off'), h('span', { class: `badge${S.features.mail ? ' success' : ''}` }, t(S.features.mail ? 'set.status_on' : 'set.status_na')), { inline: true })))
+  ];
+}
+
+/** The plan: what is paid for, until when, and the way to buy or renew. Only shown when the server has a payment bot. */
+function planTab(cx) {
+  cx.cleanup(on('billing', () => cx.refresh()));
+  const b = S.billing || {};
+  const sub = b.sub && b.sub.until > Date.now() ? b.sub : null;
+  const families = (b.families || []).map((f) => {
+    const until = b.active?.[f];
+    const open = !b.locked?.[f];
+    const name = (S.models.find((m) => m.family === f)?.name) || f;
+    return row(name, null, h('span', { class: `badge${open ? ' success' : ''}` }, open ? (typeof until === 'number' && until ? t('set.plan_until', { date: fmtDate(until) }) : t('set.status_on')) : t('set.plan_locked')), { inline: true });
+  });
+  return [
+    section(null, card(
+      row(t('set.tab.plan'), sub ? t('billing.active_plan', { plan: planOf(sub.plan)?.name || '', date: fmtDate(sub.until) }) : (b.owner ? t('billing.owner') : t('set.plan_d')),
+        h('span', { class: `badge${sub ? ' success' : ''}` }, sub ? (planOf(sub.plan)?.name || '') : (b.owner ? t('set.owner') : t('set.plan_none'))), { inline: true }),
+      ...families)),
+    b.owner ? null : h('div', { class: 'srow tools' }, button(t(sub ? 'set.plan_renew' : 'set.plan_choose'), { variant: 'primary', icon: 'star', onclick: () => openPlans() })),
+    b.owner ? null : note(`${t('billing.manage')} ${t('billing.help')}`, 'info')
   ];
 }
 
@@ -370,21 +398,22 @@ function aboutTab() {
   ];
 }
 
+const tabsNow = () => TABS.filter((x) => x.id !== 'plan' || S.billing?.enabled);   // the plan tab exists only when the server sells plans
 const TABS = [
   { id: 'profile', icon: 'user', build: profileTab }, { id: 'appearance', icon: 'palette', build: appearanceTab }, { id: 'chat', icon: 'message', build: chatTab },
-  { id: 'voice', icon: 'volume', build: voiceTab }, { id: 'notifications', icon: 'bell', build: notificationsTab }, { id: 'security', icon: 'shield', build: securityTab }, { id: 'about', icon: 'info', build: aboutTab }
+  { id: 'plan', icon: 'star', build: planTab }, { id: 'voice', icon: 'volume', build: voiceTab }, { id: 'notifications', icon: 'bell', build: notificationsTab }, { id: 'security', icon: 'shield', build: securityTab }, { id: 'about', icon: 'info', build: aboutTab }
 ];
 
 /** openSettings({ tab }) → { close() } */
 export function openSettings({ tab = 'profile' } = {}) {
-  let current = TABS.some((x) => x.id === tab) ? tab : 'profile'; let m = null; let cleanups = [];
+  let current = tabsNow().some((x) => x.id === tab) ? tab : 'profile'; let m = null; let cleanups = [];
   const nav = h('nav', { class: 'set-nav', role: 'tablist', 'aria-orientation': 'vertical' });
   const panel = h('div', { class: 'set-panel', role: 'tabpanel', tabindex: '-1' });
-  const cx = { cleanup: (fn) => { if (typeof fn === 'function') cleanups.push(fn); return fn; }, close: () => m?.close() };
+  const cx = { cleanup: (fn) => { if (typeof fn === 'function') cleanups.push(fn); return fn; }, close: () => m?.close(), refresh: () => show(current, { keepScroll: true }) };
   const buttons = new Map();
 
   function paintNav() {
-    nav.replaceChildren(...TABS.map((x) => {
+    nav.replaceChildren(...tabsNow().map((x) => {
       const b = h('button', { type: 'button', class: 'set-tab', role: 'tab', id: `set-tab-${x.id}`, 'aria-selected': String(x.id === current), onclick: () => show(x.id) }, icon(x.icon, { size: 19 }), h('span', null, t(`set.tab.${x.id}`)));
       buttons.set(x.id, b); return b;
     }));
@@ -395,7 +424,7 @@ export function openSettings({ tab = 'profile' } = {}) {
     current = id;
     buttons.forEach((b, k) => b.setAttribute('aria-selected', String(k === id)));
     panel.setAttribute('aria-labelledby', `set-tab-${id}`);
-    const tab_ = TABS.find((x) => x.id === id);
+    const tab_ = tabsNow().find((x) => x.id === id) || TABS[0];
     const top = panel.scrollTop;
     panel.replaceChildren(...[].concat(tab_.build(cx)).filter(Boolean));
     panel.scrollTop = keepScroll ? top : 0;
@@ -407,8 +436,8 @@ export function openSettings({ tab = 'profile' } = {}) {
   const offLang = onLang(() => { m.setTitle(t('common.settings')); paintNav(); show(current, { keepScroll: true }); });
   nav.addEventListener('keydown', (e) => {                              // arrow keys move through the tabs
     if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
-    const i = TABS.findIndex((x) => x.id === current); const d = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
-    const next = TABS[(i + d + TABS.length) % TABS.length]; e.preventDefault(); show(next.id); buttons.get(next.id)?.focus();
+    const list = tabsNow(); const i = list.findIndex((x) => x.id === current); const d = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
+    const next = list[(i + d + list.length) % list.length]; e.preventDefault(); show(next.id); buttons.get(next.id)?.focus();
   });
   show(current);
   return { close: () => m.close() };

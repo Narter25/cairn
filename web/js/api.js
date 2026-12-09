@@ -29,6 +29,15 @@ async function parseError(res) {
  *  - body: object → JSON; Blob/ArrayBuffer/typed array/string with explicit headers → sent as is
  *  - raw: true → resolves to the Response (for blobs, downloads); otherwise to parsed JSON (or null for 204)
  */
+/** The answer to a call early.js has already started (see there), once; anything older than 15 s is forgotten. */
+function takeEarly(method, url, signal) {
+  if (method !== 'GET' || signal || !window.__cairnEarly) return null;
+  const e = window.__cairnEarly[url];
+  if (!e) return null;
+  delete window.__cairnEarly[url];
+  return Date.now() - e.at < 15_000 ? e.p : null;
+}
+
 export async function request(method, url, { body, signal, silent401 = false, raw = false, headers = {}, keepalive = false } = {}) {
   const h = { 'X-Cairn': '1', Accept: 'application/json', ...headers };
   let payload;
@@ -39,7 +48,7 @@ export async function request(method, url, { body, signal, silent401 = false, ra
   }
   let res;
   try {
-    res = await fetch(url, { method, headers: h, body: payload, signal, credentials: 'same-origin', keepalive });
+    res = await (takeEarly(method, url, signal) || fetch(url, { method, headers: h, body: payload, signal, credentials: 'same-origin', keepalive }));
   } catch (e) {
     if (e?.name === 'AbortError') throw e;
     throw new ApiError(0, 'network', t('err.network'));
@@ -160,7 +169,7 @@ export function userStream(handlers = {}) {
     if (closed) return;
     es = new EventSource('/api/stream');
     es.onopen = () => { handlers.state?.(wasDown ? 'reopened' : 'open'); wasDown = false; };
-    for (const name of ['hello', 'chat', 'chat-deleted', 'run', 'quota']) es.addEventListener(name, parse(handlers[name]));
+    for (const name of ['hello', 'chat', 'chat-deleted', 'run', 'quota', 'billing']) es.addEventListener(name, parse(handlers[name]));
     es.onerror = () => {
       handlers.state?.('down'); wasDown = true;
       if (es.readyState === EventSource.CLOSED) {

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 640 640" width="640" height="640" role="img" aria-label="Cairn Pay">
+  <!-- Profile picture of the Cairn Pay bot: the Cairn mark with a Telegram star in its heart. bot-icon.png/.jpg are rendered from this. -->
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="50%" r="52%"><stop offset="0" stop-color="#3A2A14"/><stop offset="1" stop-color="#0E1218"/></radialGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFC542"/><stop offset="1" stop-color="#D68608"/></linearGradient>
+    <path id="petal" d="M24 3.7C30.7 3.7 31.3 19.24 24 24.7C16.7 19.24 17.3 3.7 24 3.7Z"/>
+  </defs>
+  <rect width="640" height="640" fill="url(#glow)"/>
+  <g transform="translate(320 320) scale(10.9333) translate(-24 -24)" fill="url(#amber)" stroke="#FFE296" stroke-opacity=".55" stroke-width=".25">
+    <use href="#petal" transform="rotate(24 24 24)"/>
+    <use href="#petal" transform="rotate(96 24 24)"/>
+    <use href="#petal" transform="rotate(168 24 24)"/>
+    <use href="#petal" transform="rotate(240 24 24)"/>
+    <use href="#petal" transform="rotate(312 24 24)"/>
+  </g>
+  <polygon points="320.0,235.2 343.2,290.7 403.2,295.6 357.5,334.8 371.4,393.3 320.0,362.0 268.6,393.3 282.5,334.8 236.8,295.6 296.8,290.7" fill="#0E1218"/>
+  <polygon points="320.0,250.9 338.5,297.1 388.2,300.4 350.0,332.3 362.1,380.6 320.0,354.1 277.9,380.6 290.0,332.3 251.8,300.4 301.5,297.1" fill="#FFF4D6"/>
+</svg>

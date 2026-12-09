@@ -31,7 +31,7 @@ async function confirmEmail(client, email, s = srv) {
 }
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
-before(async () => { srv = await startServer({ env: { LIMIT_OPAL_1: '3' } }); c = new Client(srv.base); });
+before(async () => { srv = await startServer({ env: { LIMIT_OPAL_1_5: '3' } }); c = new Client(srv.base); });
 after(async () => { await srv.stop(); });
 
 describe('basics and security', () => {
@@ -41,7 +41,7 @@ describe('basics and security', () => {
     const s = await c.get('/api/session');
     assert.equal(s.data.user, null);
     assert.equal(s.data.models.length, 4);
-    assert.deepEqual(s.data.models.map(m => m.label), ['Opal 1', 'Quartz 1', 'Topaz 1', 'Sapphire 1']);
+    assert.deepEqual(s.data.models.map(m => m.label), ['Opal 1.5', 'Quartz 1.5', 'Topaz 1.5', 'Sapphire 1.5']);
     assert.ok(!JSON.stringify(s.data).includes('mock-key'));
   });
   it('requires sign-in and the CSRF header', async () => {
@@ -68,7 +68,7 @@ describe('accounts', () => {
     assert.equal(r.data.codeMail, 'sent');
     assert.equal(r.data.user.role, 'owner');
     assert.equal(r.data.user.settings.lang, 'ru');
-    assert.ok(r.data.quota['opal-1'].remaining === 3);
+    assert.ok(r.data.quota['opal-1.5'].remaining === 3);
     const me = await c.get('/api/me');
     assert.equal(me.data.user.username, 'alice');
     await sleep(400);
@@ -127,13 +127,13 @@ describe('accounts', () => {
 describe('chats and runs', () => {
   let chat;
   it('creates a chat, streams a reply with reasoning, titles it and counts the quota', async () => {
-    chat = (await c.post('/api/chats', { model: 'opal-1' })).data.chat;
-    const r = await ask(c, chat.id, 'Hello there, explain closures', { model: 'opal-1', effort: 'medium' });
+    chat = (await c.post('/api/chats', { model: 'opal-1.5' })).data.chat;
+    const r = await ask(c, chat.id, 'Hello there, explain closures', { model: 'opal-1.5', effort: 'medium' });
     assert.equal(r.status, 201);
     assert.equal(r.message.status, 'done');
     assert.match(r.message.text, /## Answer/);
     assert.ok(r.message.reasoning.length > 5);
-    assert.equal(r.message.model, 'opal-1');
+    assert.equal(r.message.model, 'opal-1.5');
     const kinds = new Set(r.events.map(e => e.event));
     for (const k of ['snapshot', 'text', 'done']) assert.ok(kinds.has(k), `missing event ${k}`);   // plan/route may already be inside the snapshot for a late subscriber
     assert.ok(r.events.find(e => e.event === 'snapshot').data.effort);
@@ -146,44 +146,44 @@ describe('chats and runs', () => {
     assert.equal(full.messages[0].role, 'user');
   });
   it('answers in the language of the message and keeps the context', async () => {
-    const r = await ask(c, chat.id, 'Привет! Расскажи про замыкания', { model: 'opal-1' });
+    const r = await ask(c, chat.id, 'Привет! Расскажи про замыкания', { model: 'opal-1.5' });
     assert.match(r.message.text, /## Ответ/);
     const log = await (await fetch(`${srv.mock}/_log`)).json();
     assert.ok(log.at(-1).messages >= 4);
   });
   it('blocks a model whose limit is spent in every chat, but not other models', async () => {
-    const r1 = await ask(c, chat.id, 'third message', { model: 'opal-1' });
+    const r1 = await ask(c, chat.id, 'third message', { model: 'opal-1.5' });
     assert.equal(r1.message.status, 'done');
-    const r2 = await c.post(`/api/chats/${chat.id}/messages`, { text: 'fourth', model: 'opal-1' });
+    const r2 = await c.post(`/api/chats/${chat.id}/messages`, { text: 'fourth', model: 'opal-1.5' });
     assert.equal(r2.status, 429);
     assert.equal(r2.data.error.code, 'limit');
     assert.ok(r2.data.error.resetsAt > Date.now());
     const other = (await c.post('/api/chats', {})).data.chat;
-    assert.equal((await c.post(`/api/chats/${other.id}/messages`, { text: 'again', model: 'opal-1' })).status, 429);
-    const q = await ask(c, other.id, 'a different model', { model: 'quartz-1' });
+    assert.equal((await c.post(`/api/chats/${other.id}/messages`, { text: 'again', model: 'opal-1.5' })).status, 429);
+    const q = await ask(c, other.id, 'a different model', { model: 'quartz-1.5' });
     assert.equal(q.message.status, 'done');
     assert.equal(q.done.quota.used, 1);
   });
   it('fails over to the next engine when one is rate-limited', async () => {
     const ch = (await c.post('/api/chats', {})).data.chat;
     await fetch(`${srv.mock}/_reset`);
-    const r = await ask(c, ch.id, 'please [[fail:429:google]] answer anyway', { model: 'topaz-1' });
+    const r = await ask(c, ch.id, 'please [[fail:429:google]] answer anyway', { model: 'topaz-1.5' });
     assert.equal(r.message.status, 'done');
     const log = await (await fetch(`${srv.mock}/_log`)).json();
     assert.ok(log.some(l => l.failed === 429) || log.length >= 1);
   });
   it('reports exhausted engines clearly and refunds the message', async () => {
     const ch = (await c.post('/api/chats', {})).data.chat;
-    const before = (await c.get('/api/me')).data.quota['sapphire-1'].used;
-    const r = await ask(c, ch.id, 'this will fail [[fail:500]]', { model: 'sapphire-1' });
+    const before = (await c.get('/api/me')).data.quota['sapphire-1.5'].used;
+    const r = await ask(c, ch.id, 'this will fail [[fail:500]]', { model: 'sapphire-1.5' });
     assert.equal(r.message.status, 'error');
     assert.equal(r.message.error.code, 'engines_busy');
-    const after = (await c.get('/api/me')).data.quota['sapphire-1'].used;
+    const after = (await c.get('/api/me')).data.quota['sapphire-1.5'].used;
     assert.equal(after, before);
   });
   it('can be stopped, and the partial text is kept', async () => {
     const ch = (await c.post('/api/chats', {})).data.chat;
-    const r = await c.post(`/api/chats/${ch.id}/messages`, { text: 'slow one [[slow]]', model: 'quartz-1' });
+    const r = await c.post(`/api/chats/${ch.id}/messages`, { text: 'slow one [[slow]]', model: 'quartz-1.5' });
     assert.equal(r.status, 201);
     const events = c.sse(`/api/runs/${r.data.runId}/events`);
     await sleep(900);
@@ -193,13 +193,13 @@ describe('chats and runs', () => {
     assert.equal(done.message.status, 'stopped');
     assert.match(done.message.text, /word1/);
     // a second message may follow
-    assert.equal((await ask(c, ch.id, 'next question', { model: 'quartz-1' })).message.status, 'done');
+    assert.equal((await ask(c, ch.id, 'next question', { model: 'quartz-1.5' })).message.status, 'done');
   });
   it('re-attaches to a running reply (snapshot) and rejects a parallel send', async () => {
     const ch = (await c.post('/api/chats', {})).data.chat;
-    const r = await c.post(`/api/chats/${ch.id}/messages`, { text: 'slow again [[slow]]', model: 'quartz-1' });
+    const r = await c.post(`/api/chats/${ch.id}/messages`, { text: 'slow again [[slow]]', model: 'quartz-1.5' });
     await sleep(700);
-    assert.equal((await c.post(`/api/chats/${ch.id}/messages`, { text: 'parallel', model: 'quartz-1' })).data.error.code, 'busy');
+    assert.equal((await c.post(`/api/chats/${ch.id}/messages`, { text: 'parallel', model: 'quartz-1.5' })).data.error.code, 'busy');
     const mid = (await c.get(`/api/chats/${ch.id}`)).data;
     assert.equal(mid.run.id, r.data.runId);
     const ev = await c.sse(`/api/runs/${r.data.runId}/events`);
@@ -211,19 +211,19 @@ describe('chats and runs', () => {
   });
   it('edits a user message, regenerates and continues a cut reply', async () => {
     const ch = (await c.post('/api/chats', {})).data.chat;
-    const a = await ask(c, ch.id, 'first question', { model: 'quartz-1' });
-    await ask(c, ch.id, 'second question', { model: 'quartz-1' });
-    const ed = await c.post(`/api/chats/${ch.id}/messages/${a.r?.id || a.data.userMessage.id}/edit`, { text: 'first question, edited', model: 'quartz-1' });
+    const a = await ask(c, ch.id, 'first question', { model: 'quartz-1.5' });
+    await ask(c, ch.id, 'second question', { model: 'quartz-1.5' });
+    const ed = await c.post(`/api/chats/${ch.id}/messages/${a.r?.id || a.data.userMessage.id}/edit`, { text: 'first question, edited', model: 'quartz-1.5' });
     assert.equal(ed.status, 201);
     await c.sse(`/api/runs/${ed.data.runId}/events`);
     const after = (await c.get(`/api/chats/${ch.id}`)).data.messages;
     assert.equal(after.length, 2);
     assert.equal(after[0].edited, true);
     assert.match(after[0].text, /edited/);
-    const rg = await c.post(`/api/chats/${ch.id}/regenerate`, { model: 'quartz-1' });
+    const rg = await c.post(`/api/chats/${ch.id}/regenerate`, { model: 'quartz-1.5' });
     assert.equal(rg.status, 201);
     await c.sse(`/api/runs/${rg.data.runId}/events`);
-    const cut = await ask(c, ch.id, 'cut this [[cut]]', { model: 'quartz-1' });
+    const cut = await ask(c, ch.id, 'cut this [[cut]]', { model: 'quartz-1.5' });
     assert.equal(cut.message.truncated, true);
     const cont = await c.post(`/api/chats/${ch.id}/continue`);
     assert.equal(cont.status, 201);
@@ -234,7 +234,7 @@ describe('chats and runs', () => {
   });
   it('searches the web when the question needs fresh facts and lists sources', async () => {
     const ch = (await c.post('/api/chats', {})).data.chat;
-    const r = await ask(c, ch.id, 'What is the latest news about the mock topic?', { model: 'quartz-1' });
+    const r = await ask(c, ch.id, 'What is the latest news about the mock topic?', { model: 'quartz-1.5' });
     assert.equal(r.message.status, 'done');
     assert.ok(r.message.sources.length >= 1);
     assert.equal(r.message.sources[0].n, 1);
@@ -242,7 +242,7 @@ describe('chats and runs', () => {
   });
   it('renames, pins, exports, shares and deletes', async () => {
     const ch = (await c.post('/api/chats', {})).data.chat;
-    await ask(c, ch.id, 'share me please', { model: 'quartz-1' });
+    await ask(c, ch.id, 'share me please', { model: 'quartz-1.5' });
     const p = await c.patch(`/api/chats/${ch.id}`, { title: 'My renamed chat', pinned: true });
     assert.equal(p.data.chat.title, 'My renamed chat');
     const list = (await c.get('/api/chats')).data.chats;
@@ -276,7 +276,7 @@ describe('files and attachments', () => {
     assert.equal(up.status, 201);
     assert.equal(up.data.file.kind, 'text');
     assert.ok(up.data.file.chars > 1000);
-    const r = await ask(c, chat.id, 'summarise the attached notes', { model: 'quartz-1', attachments: [up.data.file.id] });
+    const r = await ask(c, chat.id, 'summarise the attached notes', { model: 'quartz-1.5', attachments: [up.data.file.id] });
     assert.equal(r.message.status, 'done');
     assert.match(r.message.text, /notes\.txt/);
     const t = await c.get(`/api/files/${up.data.file.id}/text`);
@@ -286,12 +286,12 @@ describe('files and attachments', () => {
     const up = await c.call('POST', `/api/files?name=photo.png&mime=image/png`, png, { 'Content-Type': 'application/octet-stream' });
     assert.equal(up.data.file.kind, 'image');
     assert.equal(up.data.file.w, 1);
-    const r = await ask(c, chat.id, 'what is in this picture?', { model: 'quartz-1', attachments: [up.data.file.id] });
+    const r = await ask(c, chat.id, 'what is in this picture?', { model: 'quartz-1.5', attachments: [up.data.file.id] });
     assert.match(r.message.text, /I can see: 1/);
     const f1 = await c.call('POST', `/api/files?name=${encodeURIComponent('clip @ 0:05.png')}&mime=image/png&group=v1&at=5&label=clip.mp4`, png, { 'Content-Type': 'application/octet-stream' });
     const f2 = await c.call('POST', `/api/files?name=${encodeURIComponent('clip @ 0:10.png')}&mime=image/png&group=v1&at=10&label=clip.mp4`, png, { 'Content-Type': 'application/octet-stream' });
     assert.equal(f2.data.file.at, 10);
-    const rv = await ask(c, chat.id, 'describe the video', { model: 'quartz-1', attachments: [f1.data.file.id, f2.data.file.id] });
+    const rv = await ask(c, chat.id, 'describe the video', { model: 'quartz-1.5', attachments: [f1.data.file.id, f2.data.file.id] });
     assert.match(rv.message.text, /I can see: 2/);
     assert.match(rv.message.text, /video frame at 0:05 of "clip\.mp4"/);
   });
@@ -313,7 +313,7 @@ describe('projects', () => {
   let first;
   before(async () => { chat = (await c.post('/api/chats', {})).data.chat; });
   it('turns the reply into project files and a live preview', async () => {
-    const r = await ask(c, chat.id, 'Create a small page with a click counter', { model: 'quartz-1' });
+    const r = await ask(c, chat.id, 'Create a small page with a click counter', { model: 'quartz-1.5' });
     assert.equal(r.message.status, 'done');
     assert.match(r.message.text, /⟦cairn\|created\|index\.html\|/);
     assert.ok(!r.message.text.includes('<cairn_file'));
@@ -337,7 +337,7 @@ describe('projects', () => {
   });
   it('applies precise edits to one file and leaves the others alone', async () => {
     const before = (await c.get(`/api/chats/${chat.id}/project/file?path=style.css`)).data.content;
-    const r = await ask(c, chat.id, 'Change the heading please', { model: 'quartz-1' });
+    const r = await ask(c, chat.id, 'Change the heading please', { model: 'quartz-1.5' });
     assert.match(r.message.text, /⟦cairn\|edited\|index\.html\|/);
     assert.equal((await c.get(`/api/chats/${chat.id}/project/file?path=style.css`)).data.content, before);
     assert.match((await c.get(`/api/chats/${chat.id}/project/file?path=index.html`)).data.content, /Hello, edited/);
@@ -348,7 +348,7 @@ describe('projects', () => {
     assert.equal(dd.removed, 1);
   });
   it('repairs a failed edit automatically', async () => {
-    const r = await ask(c, chat.id, 'Fix the heading [[bad-edit]]', { model: 'quartz-1' });
+    const r = await ask(c, chat.id, 'Fix the heading [[bad-edit]]', { model: 'quartz-1.5' });
     assert.equal(r.message.status, 'done');
     assert.match(r.message.text, /Hello again|⟦cairn\|failed\|index\.html/);
     assert.ok(r.events.some(e => e.event === 'pass'));
@@ -375,10 +375,10 @@ describe('projects', () => {
     assert.equal((await c.put(`/api/chats/${chat.id}/project/file`, { path: '../evil.js', content: 'x' })).status, 400);
   });
   it('rolls the project back when a reply is regenerated', async () => {
-    await ask(c, chat.id, 'Change the heading again', { model: 'quartz-1' });
+    await ask(c, chat.id, 'Change the heading again', { model: 'quartz-1.5' });
     const v1 = (await c.get(`/api/chats/${chat.id}/project/file?path=index.html`)).data.content;
     assert.match(v1, /Hello, edited/);
-    const rg = await c.post(`/api/chats/${chat.id}/regenerate`, { model: 'quartz-1' });
+    const rg = await c.post(`/api/chats/${chat.id}/regenerate`, { model: 'quartz-1.5' });
     await c.sse(`/api/runs/${rg.data.runId}/events`);
     assert.match((await c.get(`/api/chats/${chat.id}/project/file?path=index.html`)).data.content, /Hello, edited/);   // re-applied exactly once
   });
@@ -451,7 +451,7 @@ describe('voice, notifications and housekeeping', () => {
     const b = new Client(srv.base);
     await b.post('/api/auth/login', { username: 'bob', password: PW });
     const ch = (await b.post('/api/chats', {})).data.chat;
-    await ask(b, ch.id, 'hello bob', { model: 'quartz-1' });
+    await ask(b, ch.id, 'hello bob', { model: 'quartz-1.5' });
     assert.equal((await b.del('/api/me', { password: 'wrong' })).status, 403);
     assert.equal((await b.del('/api/me', { password: PW })).status, 200);
     assert.equal((await b.get('/api/me')).status, 401);

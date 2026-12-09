@@ -8,7 +8,7 @@ import { HttpError } from './http.js';
 
 const doc = openDoc(path.join(cfg.dataDir, 'usage.json'), { u: {} });
 
-// Each entry is one model *version*: id = "<family>-<version>", e.g. "opal-1" or (later) "opal-1.5".
+// Each entry is one model *version*: id = "<family>-<version>", e.g. "opal-1.5".
 // Every version has its own chain of providers and its own quota. Add a version = add one entry
 // to config/models.json (see docs/MODELS.md); set "enabled": false to hide it.
 export const models = modelsConfig.models.filter(m => m.enabled !== false);

@@ -21,6 +21,10 @@ import { searchBackends } from './lib/search.js';
 import * as account from './routes/account.js';
 import * as chatRoutes from './routes/chats.js';
 import * as media from './routes/media.js';
+import * as billingRoutes from './routes/billing.js';
+import * as billing from './lib/billing.js';
+import * as bot from './lib/bot.js';
+import { serviceWorkerSource } from './lib/shell.js';
 
 const WEB = path.join(ROOT, 'web');
 
@@ -29,6 +33,7 @@ const router = new Router();
 account.register(router);
 chatRoutes.register(router);
 media.register(router);
+billingRoutes.register(router);
 
 // deleting an account removes everything that belongs to it
 auth.onUserDeleted(async (uid) => {
@@ -38,6 +43,7 @@ auth.onUserDeleted(async (uid) => {
   await files.removeUserFiles(uid);
   limits.dropUser(uid);
   push.dropUserPush(uid);
+  await billing.dropUser(uid);
 });
 
 async function handleApi(req, res, url) {
@@ -45,7 +51,7 @@ async function handleApi(req, res, url) {
   const m = router.match(method, url.pathname);
   if (!m) throw notFound('Unknown endpoint');
   const mode = m.route.opts.auth || 'required';
-  if (!url.pathname.startsWith('/preview/')) assertSameOrigin(req);
+  if (!url.pathname.startsWith('/preview/') && m.route.opts.csrf !== false) assertSameOrigin(req);     // csrf: false is only for the Telegram webhook, which proves itself with a secret
   let session = null;
   if (mode !== 'none') {
     session = auth.sessionFromReq(req);
@@ -59,6 +65,10 @@ async function handleApi(req, res, url) {
 
 async function handleStatic(req, res, url) {
   if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+  if (url.pathname === '/sw.js') {                              // the worker is sent with the id of the current build written into it (lib/shell.js)
+    const body = serviceWorkerSource(WEB);
+    return send(res, 200, req.method === 'HEAD' ? null : body, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' });
+  }
   const p = url.pathname === '/' ? '/index.html' : url.pathname;
   const served = await serveStatic(req, res, WEB, p);
   if (served !== false) return;
@@ -95,6 +105,7 @@ function report() {
   lines.push(`E-mail    : ${ok(mailConfigured())} ${mailConfigured() ? cfg.mail.transport : 'NOT configured: password recovery and sign-in notices will not work'}`);
   lines.push(`Voice     : speech ${ok(voice.ttsAvailable())} (Fish Audio)   recognition ${ok(voice.asrAvailable())}`);
   lines.push(`Search    : ${searchBackends().map(([n]) => n).join(', ')}`);
+  lines.push(`Billing   : ${billing.enabled() ? `✓ Telegram Stars via @${cfg.telegram.username} (plans: ${billing.plans.map(p => p.name).join(', ')}; owner chat ${cfg.telegram.adminId ? 'set' : 'NOT set'})` : '✗ off: every model is free (set TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME and TELEGRAM_WEBHOOK_SECRET to sell plans, docs/BILLING.md)'}`);
   lines.push(`Tools     : pdftotext ${ok(files.tools.pdftotext)}   pdftoppm ${ok(files.tools.pdftoppm)}   termux-notify ${ok(push.termuxAvailable())}`);
   lines.push(`Data      : ${cfg.dataDir}`);
   for (const x of misshapenKeys()) lines.push(`WARNING   : ${x.env} is set but is not a key (spaces or non-Latin characters, e.g. a placeholder). It is ignored: put the real key in .env or clear the line.`);
@@ -124,6 +135,14 @@ server.on('error', (e) => {
   process.exit(1);
 });
 server.listen(cfg.port, cfg.host, () => { report(); });
+
+// payments the webhook could not deliver (the host was asleep, a request was lost) are found in Telegram's own list
+if (billing.enabled()) {
+  setTimeout(() => billing.reconcileIfStale().then(async (r) => {
+    for (const x of r.results || []) await bot.announce(x, x.order?.tg, x.chargeId);
+    if (r.credited) console.log(`[billing] ${r.credited} payment(s) found at Telegram and credited`);
+  }).catch((e) => console.warn(`[billing] catch-up skipped: ${e.message}`)), 8_000).unref();
+}
 
 const gc = () => gcUploads().then(n => { if (n) console.log(`[gc] removed ${n} unused upload(s)`); }).catch(() => {});
 setTimeout(gc, 5 * 60_000).unref();

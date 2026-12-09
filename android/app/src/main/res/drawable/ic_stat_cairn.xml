@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Cairn mark in one colour, for the notification bar (Android tints it itself). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M32.26 5.46C38.38 8.18 32.6 22.62 23.72 24.64C19.27 16.68 26.14 2.73 32.26 5.46Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M44.19 26.12C43.49 32.79 27.97 31.76 23.3 23.93C29.5 17.24 44.89 19.46 44.19 26.12Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M28.22 43.86C21.67 45.25 17.85 30.17 23.85 23.32C32.13 27.14 34.77 42.46 28.22 43.86Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M6.42 34.15C3.07 28.35 16.23 20.06 24.61 23.65C23.53 32.7 9.77 39.95 6.42 34.15Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.91 10.42C13.4 5.44 25.35 15.39 24.52 24.47C15.58 26.24 4.43 15.4 8.91 10.42Z" />
+</vector>

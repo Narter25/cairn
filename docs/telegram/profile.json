@@ -1,0 +1,34 @@
+{
+  "name": "Cairn Pay",
+  "usernames": [
+    "cairn_fieldstone_pay_bot",
+    "cairn_pay_fieldstone_bot",
+    "fieldstone_cairn_bot",
+    "cairn_stars_pay_bot"
+  ],
+  "about": "Pay for Cairn plans with Telegram Stars. Topaz and Sapphire unlock as soon as the payment is confirmed.",
+  "description": "Cairn Pay is the payment bot for Cairn, an AI assistant for building apps, pages and scripts.\n\n• Pay for the Waypoint and Summit plans with Telegram Stars ⭐\n• Your plan switches on in the app by itself, usually within seconds\n• Monthly plans renew automatically and can be cancelled in Telegram at any time\n\nTo subscribe, open Cairn → Settings → Plan. Check your plan with /status, read the terms with /terms, get payment help with /paysupport.",
+  "commands": [
+    {
+      "command": "plans",
+      "description": "Plans and prices"
+    },
+    {
+      "command": "status",
+      "description": "Your current plan"
+    },
+    {
+      "command": "terms",
+      "description": "Terms of service"
+    },
+    {
+      "command": "privacy",
+      "description": "Privacy"
+    },
+    {
+      "command": "paysupport",
+      "description": "Help with a payment or a refund"
+    }
+  ],
+  "icon": "bot-icon.jpg"
+}

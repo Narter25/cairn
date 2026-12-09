@@ -6,8 +6,8 @@ plugins {
 def prop = { String name, String fallback -> (project.findProperty(name) ?: fallback).toString() }
 def serverUrl = prop('cairnServerUrl', '')          // public address of the Cairn server; empty = the app asks for it on first start
 def serverUrlLiteral = '"' + serverUrl.replace('\\', '\\\\').replace('"', '\\"') + '"'   // as a Java string literal
-def appVersionName = prop('cairnVersionName', '1.0.0')
-def appVersionCode = prop('cairnVersionCode', '10000').toInteger()
+def appVersionName = prop('cairnVersionName', '1.1.0')
+def appVersionCode = prop('cairnVersionCode', '10100').toInteger()
 
 // Release signing comes from the environment (GitHub Actions secrets). Without it the build is signed with the throw-away debug key:
 // fine for trying the app on your own phone, but such a build cannot be updated by a later, properly signed one.

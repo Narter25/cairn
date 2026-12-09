@@ -6,6 +6,7 @@ import { cfg, brand } from '../config.js';
 import { rid } from './store.js';
 import { HttpError, bad, notFound } from './http.js';
 import * as limits from './limits.js';
+import * as billing from './billing.js';
 import * as chats from './chats.js';
 import * as files from './files.js';
 import * as push from './push.js';
@@ -41,7 +42,7 @@ setInterval(() => {
   for (const run of runs.values()) for (const r of run.subs) ping(r);
 }, 15_000).unref();
 
-function emitUser(uid, event, data) { const set = userSubs.get(uid); if (set) for (const r of set) sse(r, event, data); }
+export function emitUser(uid, event, data) { const set = userSubs.get(uid); if (set) for (const r of set) sse(r, event, data); }
 const emitChat = (uid, meta) => emitUser(uid, 'chat', chats.publicChat(meta));
 export const emitChatDeleted = (uid, id) => emitUser(uid, 'chat-deleted', { id });
 export const emitChatUpdated = (uid, meta) => emitChat(uid, meta);
@@ -110,6 +111,7 @@ function cheapModel() { return limits.models.find(anyEngineConfigured) || limits
 function parseOpts(user, meta, body) {
   const modelId = limits.resolveModelId(body.model || meta.model || user.settings?.model);
   const model = limits.modelById(modelId);
+  billing.assertModelAccess(user, modelId);        // Topaz and Sapphire need a paid plan (a no-op while the bot is not set up)
   let effort = body.effort || meta.effort || user.settings?.effort || 'auto';
   if (!model.efforts.includes(effort)) effort = 'auto';
   return {
@@ -376,7 +378,7 @@ async function execute(run) {
       run.raw = '';
       if (pass > 0) emit(run, 'pass', { base: run.base });
       if (run.reasoning && pass > 0) { run.reasoning += '\n\n'; }
-      result = await route({ model, plan, build: makeBuilder({ ...base, extraTurns }), signal: run.ctrl.signal, hooks });
+      result = await route({ model, plan, build: makeBuilder({ ...base, extraTurns }), signal: run.ctrl.signal, hooks, patience: 25_000 });
       flush(run);
       const parsed = parseReply(result.text, { allowFences: plan.projectMode });
       let results = null;
@@ -419,10 +421,21 @@ const MSG = {
   ru: { ready: 'Ответ готов', failed: 'Не удалось завершить ответ', stopped: 'Остановлено' }
 };
 
+const exhaustedLogged = new Map();
+/** One readable line (at most one a minute per model) saying why every engine said no: the answer to "why is it busy?" is then in the log. */
+function logExhausted(model, details) {
+  const t = Date.now();
+  if (t - (exhaustedLogged.get(model.id) || 0) < 60_000) return;
+  exhaustedLogged.set(model.id, t);
+  const why = details.filter(d => d.kind !== 'nokey').map(d => `${d.provider}${d.model ? `/${d.model}` : ''}: ${d.kind}${d.kind === 'cooling' || String(d.kind).startsWith('soft') ? '' : ` (${String(d.message).slice(0, 90)})`}`).join('; ');
+  console.warn(`[run] no engine could answer with ${model.id}: ${why || 'no engine has an API key'}`);
+}
+
 function describeError(e, run) {
   const model = limits.modelById(run.o.modelId);
   if (e instanceof LlmError && e.kind === 'exhausted') {
     const details = (e.details || []).slice(0, 12).map(d => ({ provider: d.provider, model: d.model, kind: d.kind, message: String(d.message || '').slice(0, 160) }));
+    logExhausted(model, details);
     if (!anyEngineConfigured(model)) return { code: 'not_configured', message: 'No API key is configured for this model yet. Add the provider keys to the .env file (see docs/PROVIDERS.md) and restart the server.', details };
     return { code: 'engines_busy', message: 'All providers for this model are busy or over their free limits right now. Try again in a minute or choose another model.', retryAfter: e.retryAfter || 0, details };
   }

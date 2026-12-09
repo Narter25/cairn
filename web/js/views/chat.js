@@ -2,7 +2,7 @@
 // the project panel next to the conversation and the composer.
 import { h, icon, iconButton, button, openModal, toast, copyText, autosize, rafThrottle, isTouch } from '../ui.js';
 import { register, t, onLang, fmtDate, fmtClock, fmtDuration, errorText } from '../i18n.js';
-import { on, setting, setQuota, upsertChat, navigate, reportError, modelLabel, applyPayload } from '../state.js';
+import { on, setting, setQuota, upsertChat, navigate, reportError, modelLabel, applyPayload, setBilling } from '../state.js';
 import { api, openRun } from '../api.js';
 import { logo } from '../logo.js';
 import { MarkdownView, replyToCopyText } from '../markdown.js';
@@ -10,6 +10,7 @@ import { liveDisplay } from '../shared/protocol.js';
 import { createComposer } from './composer.js';
 import { markerCard, createProjectPanel } from './project.js';
 import { attachmentChips } from '../attachments.js';
+import { openPlans } from './billing.js';
 import { speak, speakingId } from '../voice.js';
 import { getShell } from './shell.js';
 
@@ -48,6 +49,12 @@ const sendBody = (p) => ({ text: p.text, attachments: p.attachments || [], model
 
 /** Explains why a message could not be sent (a spent model gets the reset time). */
 function notifySendError(e) {
+  if (e?.code === 'plan_required') {
+    const { family, model } = e.extra || {};
+    api.get('/api/billing').then(setBilling).catch(() => {});                      // the lock may be out of date: bring it in line with the server
+    openPlans({ family, model: modelLabel(model) });
+    return;
+  }
   if (e?.code === 'limit') {
     const { model, resetsAt } = e.extra || {};
     toast(t('chat.limit_toast', { model: modelLabel(model), time: resetsAt ? fmtDuration(Math.max(0, resetsAt - Date.now())) : '…' }), { type: 'error', ms: 6500 });

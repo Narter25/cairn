@@ -2,7 +2,8 @@
 // their remaining messages / reset countdown and the reasoning-effort control.
 import { h, icon, svg, segmented, isMobile } from '../ui.js';
 import { register, t, onLang, getLang, fmtDuration } from '../i18n.js';
-import { S, on, updateSettings, quotaView, currentModelId, currentEffort, modelById } from '../state.js';
+import { S, on, updateSettings, quotaView, currentModelId, currentEffort, modelById, modelLocked } from '../state.js';
+import { openPlans, planLabelFor } from './billing.js';
 
 register({
   en: {
@@ -47,11 +48,13 @@ export function createModelPicker({ getChat, onChange } = {}) {
     if (!model) { chip.replaceChildren(); chip.hidden = true; return; }
     chip.hidden = false;
     const q = quotaView(model.id);
-    chip.classList.toggle('blocked', q.blocked);
+    const locked = modelLocked(model);
+    chip.classList.toggle('blocked', q.blocked || locked);
     chip.title = t('models.title');
     chip.replaceChildren(...[gems(model.tier), h('span', { class: 'mp-name' }, model.label),
       effort !== 'auto' && h('span', { class: 'mp-effort' }, t(`models.effort.${effort}`)),
-      q.blocked && h('span', { class: 'mp-warn', title: t('models.used_up') }, icon('alert', { size: 14 })), icon('chevron-down', { size: 16 })].filter(Boolean));
+      locked && h('span', { class: 'mp-warn', title: t('models.locked', { plan: planLabelFor(model.family) }) }, icon('lock', { size: 14 })),
+      !locked && q.blocked && h('span', { class: 'mp-warn', title: t('models.used_up') }, icon('alert', { size: 14 })), icon('chevron-down', { size: 16 })].filter(Boolean));
   }
 
   function choose(patch) {
@@ -66,22 +69,30 @@ export function createModelPicker({ getChat, onChange } = {}) {
     paintChip(); paintPop();
   }
 
+  /** A locked model: show the plans, and select the model once the plan is active. */
+  function unlock(m) {
+    closePop();
+    openPlans({ family: m.family, model: m.label, onUnlocked: () => choose({ model: m.id }) });
+  }
+
   function paintPop() {
     if (!pop) return;
     const cur = current();
     const rows = S.models.map((m) => {
       const q = quotaView(m.id);
       const active = m.id === cur.id;
+      const locked = modelLocked(m);
       const frac = q.limit ? q.remaining / q.limit : 0;
       return h('button', {
-        type: 'button', class: ['mp-row', active && 'active', q.blocked && 'blocked'], role: 'radio', 'aria-checked': String(active), disabled: !m.configured,
-        onclick: () => choose({ model: m.id })
+        type: 'button', class: ['mp-row', active && 'active', q.blocked && !locked && 'blocked', locked && 'locked'], role: 'radio', 'aria-checked': String(active), disabled: !m.configured,
+        onclick: () => (locked ? unlock(m) : choose({ model: m.id }))
       },
         h('span', { class: 'mp-main' },
-          h('span', { class: 'mp-top' }, gems(m.tier), h('b', null, m.label), m.vision && h('span', { class: 'mp-eye', title: t('models.vision') }, icon('eye', { size: 14 }))),
+          h('span', { class: 'mp-top' }, gems(m.tier), h('b', null, m.label), locked && h('span', { class: 'mp-lock', title: t('models.locked', { plan: planLabelFor(m.family) }) }, icon('lock', { size: 13 })), m.vision && h('span', { class: 'mp-eye', title: t('models.vision') }, icon('eye', { size: 14 }))),
           h('span', { class: 'mp-tagline' }, m.tagline?.[getLang()] || m.tagline?.en || '')),
         h('span', { class: 'mp-side' },
           !m.configured ? h('span', { class: 'mp-note' }, t('models.no_key'))
+            : locked ? h('span', { class: 'mp-note plan' }, t('models.locked', { plan: planLabelFor(m.family) }))
             : [h('span', { class: ['mp-note', q.blocked && 'bad'] }, q.blocked ? t('models.resets_in', { time: untilReset(q) }) : t('models.left', { left: q.remaining, limit: q.limit })),
               h('span', { class: ['progress', frac <= 0.2 && 'warn', q.blocked && 'danger'], style: { '--p': `${Math.round(frac * 100)}%` } }, h('i'))]),
         active && icon('check', { size: 18, cls: 'mp-check' }));
@@ -130,7 +141,7 @@ export function createModelPicker({ getChat, onChange } = {}) {
   }
 
   const refresh = () => { paintChip(); paintPop(); };
-  const offs = [on('quota', refresh), on('models', refresh), on('settings', refresh), on('tick', refresh), onLang(refresh)];
+  const offs = [on('quota', refresh), on('models', refresh), on('billing', refresh), on('settings', refresh), on('tick', refresh), onLang(refresh)];
   paintChip();
   return { el, refresh, open: openPop, close: closePop, destroy() { closePop(); offs.forEach(f => f()); el.remove(); } };
 }

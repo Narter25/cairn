@@ -15,6 +15,9 @@
     <string name="save_failed">Could not save the file</string>
     <string name="download_unsupported">This download cannot be saved from the app</string>
     <string name="mic_denied">Microphone access was not allowed</string>
+    <string name="notify_channel">Replies</string>
+    <string name="notify_channel_desc">A notification when a reply is ready while Cairn is in the background</string>
+    <string name="notify_denied">Notifications are off for Cairn. Turn them on in the Android settings.</string>
     <string name="ok">OK</string>
     <string name="cancel">Cancel</string>
 </resources>

@@ -1,6 +1,6 @@
 {
   "name": "cairn-assistant",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Cairn by Fieldstone Labs: a self-hosted AI assistant. Zero-dependency Node.js server + web app, built to run in Termux.",
   "type": "module",
   "private": true,
@@ -14,7 +14,7 @@
     "demo": "node tools/dev-mock.js 8787 ./data-demo",
     "doctor": "node tools/doctor.js",
     "admin": "node tools/admin.js",
-    "test": "node --test test/api.test.js test/mail-policy.test.js test/email-confirmation.test.js test/env-conflicts.test.js test/hosting.test.js test/publish-check.test.js test/hosted-env.test.js",
+    "test": "node --test test/api.test.js test/router.test.js test/billing.test.js test/telegram-setup.test.js test/web.test.js test/mail-policy.test.js test/email-confirmation.test.js test/env-conflicts.test.js test/hosting.test.js test/publish-check.test.js test/hosted-env.test.js",
     "check:publish": "node tools/publish-check.js"
   }
 }

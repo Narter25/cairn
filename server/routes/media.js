@@ -6,6 +6,7 @@ import * as runs from '../lib/runs.js';
 import * as files from '../lib/files.js';
 import * as voice from '../lib/voice.js';
 import * as limits from '../lib/limits.js';
+import * as billing from '../lib/billing.js';
 import { getProject, injectShim } from '../lib/project.js';
 import { engineStatus } from '../lib/llm.js';
 import { searchBackends } from '../lib/search.js';
@@ -255,7 +256,8 @@ export function register(R) {
       data: { usedMb: Math.round((await dataBytes()) / 1048576), maxMb: Math.round(cfg.maxDataBytes / 1048576) },
       mail: { configured: mailConfigured(), transport: cfg.mail.transport }, tts: voice.ttsAvailable(), asr: voice.asrAvailable(), search: searchBackends().map(([n]) => n),
       tools: files.tools, providers: Object.fromEntries(Object.entries(providers).map(([k, v]) => [k, { label: v.label, keys: providerKeys(k).length }])),
-      models: limits.models.map(m => ({ id: m.id, engines: engineStatus(m) }))
+      models: limits.models.map(m => ({ id: m.id, engines: engineStatus(m) })),
+      billing: { enabled: billing.enabled(), bot: billing.enabled() ? cfg.telegram.username : null, adminSet: Boolean(cfg.telegram.adminId), ...(billing.enabled() ? billing.stats() : {}) }
     });
   });
 }

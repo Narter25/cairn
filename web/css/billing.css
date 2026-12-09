@@ -1,0 +1,50 @@
+/* Paid plans: the plans sheet, the payment waiting screen and the lock in the model picker. Tokens only (base.css). */
+
+.modal.plans { width: min(500px, 100%); }
+@media (max-width: 640px) {
+  .modal.plans { width: 100%; max-height: 92vh; border-radius: var(--r-xl) var(--r-xl) 0 0; animation: sheet var(--dur-3) var(--ease); }
+}
+
+.bl { display: grid; gap: 12px; }
+.bl-intro { margin: 0; color: var(--text-2); font-size: 14.5px; line-height: 1.5; }
+.bl-status { margin: 0; display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: var(--r-m); background: var(--success-soft); color: var(--success); font-size: 13.5px; font-weight: 560; }
+.bl-seg { display: flex; justify-content: center; }
+.bl-seg .segmented > button { white-space: pre; }
+
+.bl-plan { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-l); background: var(--surface); }
+.bl-plan.best { border-color: var(--accent-ring); background: linear-gradient(180deg, var(--accent-soft), var(--surface) 62%); }
+.bl-plan.suggest { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+.bl-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.bl-name { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 18px; }
+.bl-name b { font: 640 19px/1.2 var(--serif); letter-spacing: -.01em; }
+.bl-cost { display: grid; justify-items: end; gap: 1px; text-align: right; }
+.bl-cost small { color: var(--muted); font-size: 12px; }
+.bl-price { display: inline-flex; align-items: center; gap: 5px; font-size: 22px; font-variant-numeric: tabular-nums; }
+.bl-price b { font-weight: 700; }
+svg.icon.bl-star { color: var(--accent); fill: currentColor; stroke-width: 1.2; }                                  /* svg.icon sets fill: none, so it needs the same weight */
+svg.icon.bl-pay-star { fill: currentColor; stroke-width: 1.2; }
+.bl-tag { margin: 0; color: var(--text-2); font-size: 14px; }
+.bl-unlocks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; }
+.bl-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: var(--r-pill); background: var(--surface-2); border: 1px solid var(--border); color: var(--text); font-weight: 560; }
+.bl-chip svg { color: var(--success); }
+.bl-note { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.bl-foot { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; text-align: center; }
+
+.bl-wait { display: flex; align-items: center; gap: 12px; }
+.bl-wait h3 { margin: 0; font: 620 18px/1.25 var(--serif); }
+.bl-order { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 14px; border-radius: var(--r-m); background: var(--surface-2); border: 1px solid var(--border); }
+.bl-order small { color: var(--muted); }
+.bl-order .bl-price { margin-left: auto; }
+.bl-msg { min-height: 1.45em; }
+.bl-done { display: grid; justify-items: center; gap: 8px; padding: 10px 0 4px; text-align: center; }
+.bl-done h3 { margin: 4px 0 0; font: 640 21px/1.2 var(--serif); }
+.bl-done p { margin: 0; color: var(--text-2); }
+.bl-tick { display: grid; place-items: center; width: 58px; height: 58px; border-radius: 50%; background: var(--success-soft); color: var(--success); animation: pop var(--dur-3) var(--spring); }
+
+/* the model picker: a paid model that is not open to this account */
+.mp-row.locked .mp-main b { color: var(--text-2); }
+.mp-lock { display: inline-flex; align-items: center; color: var(--accent-text); }
+.mp-note.plan { color: var(--accent-text); font-weight: 600; }
+.mp-chip .mp-warn { color: var(--accent-text); }
+
+@media (prefers-reduced-motion: reduce) { .bl-tick { animation: none; } }

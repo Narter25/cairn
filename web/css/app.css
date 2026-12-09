@@ -10,6 +10,8 @@
 .boot .logo { animation: fade .4s var(--ease) both; }
 
 /* ── reconnecting pill ── */
+.update-pill { position: fixed; z-index: 880; left: 50%; bottom: calc(86px + var(--safe-b)); transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 24px); padding: 8px 8px 8px 16px; border-radius: var(--r-pill); font-size: 14px; box-shadow: var(--shadow-2); animation: pop var(--dur-3) var(--spring); }
+.update-pill span { min-width: 0; }
 .conn-pill {
   position: fixed; top: calc(10px + var(--safe-t)); left: 50%; z-index: 1200; display: flex; align-items: center; gap: 8px; padding: 7px 14px;
   border-radius: 999px; font-size: 13px; color: var(--text-2); background: var(--surface); border: 1px solid var(--border-strong);

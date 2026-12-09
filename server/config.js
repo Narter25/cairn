@@ -104,10 +104,20 @@ export const cfg = {
   },
   vapidSubject: str('VAPID_SUBJECT', 'mailto:admin@localhost'),
   termuxNotify: bool('TERMUX_NOTIFY'),
+  // Paid plans (Topaz, Sapphire) are sold for Telegram Stars through a bot. All three of the first values are needed; with any of them
+  // missing the paywall is off and every model stays free. docs/BILLING.md has the whole story.
+  telegram: {
+    token: keyStr('TELEGRAM_BOT_TOKEN'),                          // from @BotFather: 123456789:AA…
+    username: str('TELEGRAM_BOT_USERNAME').replace(/^@/, ''),     // the bot's @name, without the @
+    webhookSecret: keyStr('TELEGRAM_WEBHOOK_SECRET'),             // Telegram sends it with every update; anything else is refused
+    adminId: str('TELEGRAM_ADMIN_ID').replace(/\D/g, ''),         // your own numeric Telegram id: payment questions and /grant, /refund reach only you
+    recurring: bool('BILLING_RECURRING', true)                    // the monthly plans renew by themselves (a Telegram Stars subscription)
+  },
   // test hooks (never needed in production)
   testing: {
     providerBase: str('CAIRN_TEST_PROVIDER_BASE'),   // redirect every LLM provider to a mock server
     fishBase: str('CAIRN_TEST_FISH_BASE'),
+    telegramBase: str('CAIRN_TEST_TELEGRAM_BASE'),             // redirect the Telegram Bot API to a mock server
     fastLimits: bool('CAIRN_TEST_FAST')
   }
 };
@@ -115,6 +125,7 @@ export const cfg = {
 export const providers = readJson('providers.json');
 export const modelsConfig = readJson('models.json');
 export const voicesConfig = readJson('voices.json');
+export const plansConfig = readJson('plans.json');
 
 export const brand = modelsConfig.brand;
 export const WINDOW_MS = (cfg.testing.fastLimits ? 0.02 : modelsConfig.windowHours) * 3600 * 1000;

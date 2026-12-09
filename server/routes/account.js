@@ -6,26 +6,34 @@ import { cfg, brand, modelsConfig } from '../config.js';
 import * as auth from '../lib/auth.js';
 import * as limits from '../lib/limits.js';
 import * as push from '../lib/push.js';
+import * as billing from '../lib/billing.js';
 import * as voice from '../lib/voice.js';
 import { anyEngineConfigured } from '../lib/llm.js';
 import { mailConfigured } from '../lib/mail.js';
 import { ensureRoom } from '../lib/disk.js';
 import { json, send, readJson, readBody, clientIp, rateLimitOrThrow, bad, notFound, mimeFor } from '../lib/http.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 
-export const publicModels = () => limits.models.map(m => ({
-  id: m.id, family: m.family || m.id, name: m.name, version: m.version, label: limits.displayName(m), tier: m.tier, mohs: m.mohs,
-  tagline: m.tagline, about: m.about, efforts: m.efforts, defaultEffort: m.defaultEffort || 'auto', limit: limits.limitFor(m.id),
-  vision: m.chain.some(e => e.vision), configured: anyEngineConfigured(m)
-}));
+/** `access.locked` is true for a model that needs a paid plan this account does not have; `access.plan` names the cheapest plan that opens it. */
+export const publicModels = (user = null) => limits.models.map(m => {
+  const family = m.family || m.id;
+  const locked = Boolean(user) && !billing.hasAccess(user, family);
+  return {
+    id: m.id, family, name: m.name, version: m.version, label: limits.displayName(m), tier: m.tier, mohs: m.mohs,
+    tagline: m.tagline, about: m.about, efforts: m.efforts, defaultEffort: m.defaultEffort || 'auto', limit: limits.limitFor(m.id),
+    vision: m.chain.some(e => e.vision), configured: anyEngineConfigured(m),
+    access: { locked, plan: locked ? billing.cheapestPlanFor(family)?.id || null : null }
+  };
+});
 
 /** Everything the browser needs at start-up. Never contains keys or provider internals. */
 export function appPayload(user) {
   return {
     app: { version: APP_VERSION, assistant: brand.assistant, company: brand.company, tagline: brand.tagline },
     user: user ? auth.publicUser(user) : null,
-    models: publicModels(),
+    models: publicModels(user),
+    billing: user ? billing.publicState(user) : { enabled: false },
     defaultModel: limits.resolveModelId(null),
     windowHours: modelsConfig.windowHours,
     quota: user ? limits.allStatus(user.id) : null,
@@ -40,7 +48,7 @@ export function appPayload(user) {
 export function register(R) {
   R.get('/api/session', (req, res, c) => json(res, 200, appPayload(c.user)), { auth: 'optional' });
   R.get('/api/me', (req, res, c) => json(res, 200, appPayload(c.user)), { unverified: true });
-  R.get('/api/models', (req, res, c) => json(res, 200, { models: publicModels(), quota: limits.allStatus(c.user.id) }));
+  R.get('/api/models', (req, res, c) => json(res, 200, { models: publicModels(c.user), billing: billing.publicState(c.user), quota: limits.allStatus(c.user.id) }));
 
   // ── sign up / in / out ──
   R.post('/api/auth/register', async (req, res) => {

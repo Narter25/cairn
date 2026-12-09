@@ -73,8 +73,8 @@ describe('secrets stay on the server', () => {
 
   it('a provider that repeats the key in its error message never gets it to a client, the API or the log', async () => {
     const c = await signUp(srv, 'owner1');
-    const chat = (await c.post('/api/chats', { model: 'opal-1' })).data.chat;
-    const r = await ask(c, chat.id, 'hello [[echo-key]]', { model: 'opal-1' });
+    const chat = (await c.post('/api/chats', { model: 'opal-1.5' })).data.chat;
+    const r = await ask(c, chat.id, 'hello [[echo-key]]', { model: 'opal-1.5' });
     const seen = [JSON.stringify(r.events), JSON.stringify(r.data)];
     for (const u of ['/api/session', '/api/models', '/api/chats', `/api/chats/${chat.id}`, '/api/health/full', '/api/health', '/api/me']) seen.push(JSON.stringify((await c.get(u)).data));
     for (const u of ['/', '/index.html', '/js/main.js']) seen.push(await (await fetch(srv.base + u)).text());

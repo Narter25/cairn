@@ -4,20 +4,33 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Insets;
 import android.net.Uri;
 import android.net.http.SslError;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.inputmethod.EditorInfo;
+import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.JsPromptResult;
 import android.webkit.JsResult;
@@ -47,19 +60,31 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Locale;
 
+import org.json.JSONObject;
+
 /**
  * Cairn for Android: a thin shell around the web app of a Cairn server.
  *
  * There is no server, no API key and no account data in this app. It opens the address it was built for (or the one the person
  * types on first start) and adds what a browser tab cannot do alone: picking files, asking for the microphone, saving downloads
  * and opening outside links in the browser. Everything else (accounts, chats, models, keys) lives on the server.
+ *
+ * The page is drawn edge to edge, under see-through system bars; the shell tells the page how tall the bars are.
+ * A web view has no Web Push, so "reply ready" notifications are made here instead: the page prints a short, strictly
+ * checked line to its console (see handleSignal) and the shell shows the notification while the app is in the background.
+ * There is still no JavaScript bridge: nothing in the page can call into Java.
  */
 public class MainActivity extends Activity {
     private static final int REQ_FILE = 1;
     private static final int REQ_SAVE = 2;
     private static final int REQ_MIC = 3;
+    private static final int REQ_NOTIFY = 4;
     private static final String PREFS = "cairn";
     private static final String PREF_SERVER = "server_url";
+    private static final String PREF_ASKED_NOTIFY = "asked_notify";
+    private static final String PREF_DENIED_NOTIFY = "denied_notify";
+    private static final String CHANNEL_REPLIES = "replies";
+    private static final int NOTIFY_ID = 1;
 
     private static final int MODE_PROGRESS = 0;
     private static final int MODE_ERROR = 1;
@@ -82,6 +107,9 @@ public class MainActivity extends Activity {
     private String serverUrl = "";
     private String serverHost = "";
     private boolean pageFailed;
+    private boolean foreground;
+    private int insetTop;                               // px, the status bar (and a camera cut-out)
+    private int insetBottom;                            // px, the navigation bar; 0 while the keyboard is up
 
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingMic;
@@ -99,6 +127,8 @@ public class MainActivity extends Activity {
         setContentView(root);
         buildPanel();
         buildWebView();
+        setupSystemBars();
+        createNotificationChannel();
         String url = normalize(canChangeServer() ? prefs.getString(PREF_SERVER, "") : BuildConfig.SERVER_URL);
         if (url == null) showSetup(); else connect(url);
     }
@@ -270,6 +300,7 @@ public class MainActivity extends Activity {
         root.removeView(web);
         web.destroy();
         buildWebView();
+        root.requestApplyInsets();                          // the fresh view needs the bar heights again
         if (!serverUrl.isEmpty()) connect(serverUrl);
     }
 
@@ -299,8 +330,14 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public void onPageCommitVisible(WebView view, String url) {
+            pushInsets();                                  // the bar heights are known before the first frame is shown
+        }
+
+        @Override
         public void onPageFinished(WebView view, String url) {
             CookieManager.getInstance().flush();           // keep the sign-in even if the system kills the app right now
+            pushInsets();
             if (!pageFailed && isOurs(Uri.parse(url))) panel.setVisibility(View.GONE);
         }
 
@@ -358,6 +395,14 @@ public class MainActivity extends Activity {
             if (pendingMic == request) pendingMic = null;
         }
 
+        /** The page's one-way note to the app. Only lines printed by our own scripts count; everything else is dropped. */
+        @Override
+        public boolean onConsoleMessage(ConsoleMessage message) {
+            String source = message.sourceId();
+            if (source != null && source.startsWith(serverUrl + "/js/")) handleSignal(message.message());
+            return true;                                   // handled: nothing is written to the system log
+        }
+
         @Override
         public boolean onJsAlert(WebView view, String url, String message, final JsResult result) {
             new AlertDialog.Builder(MainActivity.this)
@@ -394,6 +439,161 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ───────────────────────────── system bars ─────────────────────────────
+
+    private boolean isNight() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** Edge to edge: the page fills the screen and shows through the status bar and the navigation bar. */
+    private void setupSystemBars() {
+        Window w = getWindow();
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) {
+            w.setStatusBarContrastEnforced(false);
+            w.setNavigationBarContrastEnforced(false);     // no grey veil behind the three navigation buttons
+        }
+        if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
+        applyBarIcons(!isNight());
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            readInsets(insets);
+            return insets;
+        });
+        root.requestApplyInsets();
+    }
+
+    /** Dark icons on a light page, light icons on a dark one. */
+    @SuppressWarnings("deprecation")
+    private void applyBarIcons(boolean lightPage) {
+        Window w = getWindow();
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = w.getInsetsController();
+            if (c != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                c.setSystemBarsAppearance(lightPage ? mask : 0, mask);
+            }
+        } else {
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            if (lightPage && Build.VERSION.SDK_INT >= 23) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (lightPage && Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            w.getDecorView().setSystemUiVisibility(flags);
+        }
+    }
+
+    /**
+     * Splits the system insets into the bars and the keyboard. The page extends under the bars (it pads itself by the
+     * heights it is told); while the keyboard is up the web view ends where the keyboard begins, as it did before.
+     */
+    @SuppressWarnings("deprecation")
+    private void readInsets(WindowInsets insets) {
+        int top;
+        int nav;
+        int keyboard;
+        if (Build.VERSION.SDK_INT >= 30) {
+            Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            Insets ime = insets.getInsets(WindowInsets.Type.ime());
+            top = bars.top;
+            nav = bars.bottom;
+            keyboard = ime.bottom;
+        } else {
+            top = insets.getSystemWindowInsetTop();
+            nav = insets.getStableInsetBottom();
+            int system = insets.getSystemWindowInsetBottom();
+            keyboard = system > nav ? system : 0;
+        }
+        insetTop = top;
+        insetBottom = keyboard > 0 ? 0 : nav;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) web.getLayoutParams();
+        if (lp.bottomMargin != keyboard) {
+            lp.bottomMargin = keyboard;
+            web.setLayoutParams(lp);
+        }
+        panel.setPadding(dp(32), dp(32) + top, dp(32), dp(32) + (keyboard > 0 ? keyboard : nav));
+        pushInsets();
+    }
+
+    /** Tells the page how tall the bars are, in CSS pixels (the page uses them as --cairn-sat and --cairn-sab). */
+    private void pushInsets() {
+        if (web == null) return;
+        float density = getResources().getDisplayMetrics().density;
+        String js = "(function(){var s=document.documentElement.style;"
+                + "s.setProperty('--cairn-sat','" + Math.round(insetTop / density) + "px');"
+                + "s.setProperty('--cairn-sab','" + Math.round(insetBottom / density) + "px');})()";
+        web.evaluateJavascript(js, null);
+    }
+
+    // ───────────────────────────── notes from the page, and notifications ─────────────────────────────
+
+    /**
+     * The only things the page can ask for, one per console line: the colour of the bar icons, the notification permission
+     * and a "reply ready" notification. Anything else is ignored, and the text of a notification is cut to a safe length.
+     */
+    private void handleSignal(String line) {
+        if (line == null || !line.startsWith("cairn:")) return;
+        String body = line.substring(6);
+        if (body.equals("theme:light")) applyBarIcons(true);
+        else if (body.equals("theme:dark")) applyBarIcons(false);
+        else if (body.equals("notify:ask")) askNotifications(false);
+        else if (body.equals("notify:ask!")) askNotifications(true);
+        else if (body.startsWith("reply:") && body.length() < 600) showReply(body.substring(6));
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        NotificationChannel channel = new NotificationChannel(CHANNEL_REPLIES, getString(R.string.notify_channel), NotificationManager.IMPORTANCE_DEFAULT);
+        channel.setDescription(getString(R.string.notify_channel_desc));
+        nm.createNotificationChannel(channel);
+    }
+
+    /** Android 13+ needs the person's yes. Asked once on its own; again (or the system page) only when they flip the switch themselves. */
+    private void askNotifications(boolean explicit) {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        if (!explicit && prefs.getBoolean(PREF_ASKED_NOTIFY, false)) return;
+        prefs.edit().putBoolean(PREF_ASKED_NOTIFY, true).apply();
+        if (explicit && prefs.getBoolean(PREF_DENIED_NOTIFY, false)) {
+            Intent settings = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+            try {
+                startActivity(settings);
+            } catch (ActivityNotFoundException ignored) {
+                // no settings page to open
+            }
+            return;
+        }
+        requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQ_NOTIFY);
+    }
+
+    private static String clip(String text, int max) {
+        String t = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+        return t.length() > max ? t.substring(0, max - 1) + "…" : t;
+    }
+
+    /** `json` is {"t": title, "b": text}. Shown only while the app is in the background; tapping it opens the app. */
+    @SuppressWarnings("deprecation")
+    private void showReply(String json) {
+        if (foreground) return;
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+        String heading;
+        String text;
+        try {
+            JSONObject o = new JSONObject(json);
+            heading = clip(o.optString("t", "Cairn"), 60);
+            text = clip(o.optString("b", ""), 140);
+        } catch (Exception e) {
+            return;
+        }
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent tap = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL_REPLIES) : new Notification.Builder(this);
+        b.setSmallIcon(R.drawable.ic_stat_cairn).setContentTitle(heading).setContentText(text).setContentIntent(tap).setAutoCancel(true);
+        nm.notify(NOTIFY_ID, b.build());
+    }
+
     // ───────────────────────────── microphone ─────────────────────────────
 
     /** Only the microphone, only for our own server. Camera, location and everything else are refused. */
@@ -418,6 +618,12 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == REQ_NOTIFY) {
+            boolean granted = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+            prefs.edit().putBoolean(PREF_DENIED_NOTIFY, !granted).apply();
+            if (!granted) Toast.makeText(this, R.string.notify_denied, Toast.LENGTH_LONG).show();
+            return;
+        }
         if (code != REQ_MIC || pendingMic == null) return;
         PermissionRequest request = pendingMic;
         pendingMic = null;
@@ -509,11 +715,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        foreground = true;
         web.onResume();
+        web.evaluateJavascript("window.__cairnBg=false", null);
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(NOTIFY_ID);              // the person is back: the notification has done its job
     }
 
     @Override
     protected void onPause() {
+        foreground = false;
+        web.evaluateJavascript("window.__cairnBg=true", null);   // JavaScript keeps running in the background; the page knows it is not on screen
         web.onPause();
         CookieManager.getInstance().flush();
         super.onPause();

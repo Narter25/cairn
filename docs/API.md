@@ -88,7 +88,7 @@ All endpoints are same-origin, JSON in/out. State-changing requests need header 
 * `GET /api/session` (no auth needed) → **AppPayload** `{ app:{version,assistant,company,tagline}, user:null|User, models:[Model], defaultModel, windowHours, quota:null|{[modelId]:Quota}, features:{tts,asr,mail,registration,minAge,maxUploadMb,push}, vapidKey }`
 * `User` = `{ id, username, email, emailVerified, pendingEmail, birth('YYYY-MM-DD'), role('owner'|'user'), createdAt, hasAvatar, avatarV, settings }`
 * `settings` = `{ lang:'en'|'ru', theme:'auto'|'light'|'dark', glass:bool, voiceId:string|null, voiceName, voiceSpeed:0.6–1.6, notifyPush:bool, notifySound:bool, model:string, effort:'auto'|'low'|'medium'|'high'|'max', autoSearch:bool, perf:'auto'|'on'|'off', voiceAutoSend:bool, enterSends:'auto'|'on'|'off' }` (`perf:'on'` = reduced effects, `'off'` = full effects; `enterSends:'auto'` = Enter sends on desktop, newline on touch screens)
-* `Model` = `{ id:'quartz-1', family, name:'Quartz', version:'1', label:'Quartz 1', tier:1–4, mohs, tagline:{en,ru}, about:{en,ru}, efforts:['auto','low',…], defaultEffort, limit (messages per window), vision:bool, configured:bool (a provider key exists on the server) }` — `tagline`/`about` are objects: use `m.tagline[getLang()]`.
+* `Model` = `{ id:'quartz-1.5', family, name:'Quartz', version:'1.5', label:'Quartz 1.5', tier:1–4, mohs, tagline:{en,ru}, about:{en,ru}, efforts:['auto','low',…], defaultEffort, limit (messages per window), vision:bool, configured:bool (a provider key exists on the server), access:{ locked:bool, plan:string|null } (locked = needs a paid plan this account has not got; plan = the cheapest plan that opens it) }` — `tagline`/`about` are objects: use `m.tagline[getLang()]`.
 * `Quota` = `{ model, limit, used, remaining, resetsAt:ms|null, windowMs }` — a fixed window (5 h) that starts at the first message; per account and model, shared by all chats. Use `quotaView(modelId)` (handles an expired window).
 * `POST /api/auth/register {username,password,email,birth,lang}` → `{…AppPayload, codeMail}` (signed in, but `user.emailVerified` is `false` until the code from the e-mail is entered). `codeMail` says what happened to the confirmation code: `'sent'` | `'off'` (this server has no mail settings) | `'limit'` (mail limits reached) | `'failed'` (the mail server refused; the reason is in the server log). Show it: the code is only ever e-mailed. Errors: `bad_username bad_email weak_password bad_birth too_young username_taken email_taken registration_closed rate_limited`.
 * **Until the address is confirmed**, every route answers `403 email_unverified` except these: `GET /api/session`, `GET`/`PATCH`/`DELETE /api/me`, `PATCH /api/me/settings`, `POST /api/auth/verify`, `POST /api/auth/verify/resend`, `POST /api/auth/logout` (and the public ones: health, login, register, forgot/reset, shared pages). A route added later is closed to unconfirmed accounts unless it is marked `{ unverified: true }` in `server/routes/account.js`. The client shows the confirmation screen whenever `user.emailVerified` is false (`mountVerify` in `web/js/views/auth.js`).
@@ -99,7 +99,14 @@ All endpoints are same-origin, JSON in/out. State-changing requests need header 
 * `PUT /api/me/password {current, next}` · `PATCH /api/me/settings {…partial settings}` → `{settings}` · `DELETE /api/me {password}` (deletes everything).
 * `POST /api/me/avatar` raw image body (PNG/JPEG/WebP, ≤ 800 KB; resize to ~256 px on the client first), `DELETE /api/me/avatar`, `GET /api/me/avatar?v=<avatarV>` (immutable cache).
 * `GET /api/me/sessions` → `{sessions:[{id,current,ua,ip,createdAt,lastSeen}]}` · `POST /api/me/sessions/revoke-others`.
-* `GET /api/models` → `{models, quota}`.
+* `GET /api/models` → `{models, billing, quota}`. `AppPayload` also carries `billing` (below).
+* **Paid plans** (docs/BILLING.md). `Billing` = `{ enabled:false }` while the server has no payment bot, otherwise `{ enabled, bot, currency:'XTR', owner:bool, recurring:bool, plans:[{id,name,unlocks:[family],tagline:{en,ru},prices:{month,year},days:{month,year}}], families:['topaz','sapphire'], active:{family: untilMs | 0 | 'owner'}, locked:{family:bool}, sub:{plan,auto,until}|null }`.
+  * `GET /api/billing` → `Billing`.
+  * `POST /api/billing/orders {plan, period:'month'|'year'}` → `201 {order:{id,plan,period,amount,days,recurring,status:'new'|'paid',createdAt,paidAt}, url}` — `url` is the `https://t.me/<bot>?start=o_<id>` link that opens the order in the bot (errors `bad_plan`, `billing_off`, `rate_limited`). The same request within an hour returns the same order.
+  * `GET /api/billing/orders/:id` → `{order, billing}` (404 for another account's order) — the app polls it while the person pays.
+  * `POST /api/billing/check` → `{credited, billing}` — asks Telegram for the bot's latest Stars transactions and credits any payment the webhook missed (errors `telegram_unreachable`, `rate_limited`).
+  * `POST /api/telegram/webhook` — **Telegram only**: no session, no `X-Cairn` header; it must carry `X-Telegram-Bot-Api-Secret-Token`, otherwise 401 (404 while billing is off). Answers `200 {ok:true}`, or the Bot API call to perform (the pre-checkout answer travels in this response).
+  * A model the account has not paid for is refused when a message is sent: `402 plan_required` with `{model, family, plan}`; no quota is used.
 
 ### 4.2 Chats
 
@@ -155,7 +162,8 @@ All endpoints are same-origin, JSON in/out. State-changing requests need header 
 
 * `GET /api/push/key` → `{key}` (VAPID public key, also in AppPayload.vapidKey) · `POST /api/push/subscribe {subscription}` · `POST /api/push/unsubscribe {endpoint}` · `POST /api/push/test` → `{sent, termux}`.
 * Push payload (see `sw.js` contract in §7): `{ title, body, url:'/c/<chatId>', tag:'chat-<id>', ok:bool, silent:bool }`.
-* `GET /api/health` → `{ok,version,…}` · `GET /api/health/full` (owner only).
+* `GET /api/health` → `{ok,version,…}` · `GET /api/health/full` (owner only; includes `billing:{enabled,bot,adminSet,subscribers,charges,stars}`).
+* Account stream events (`GET /api/stream`): `hello`, `chat`, `chat-deleted`, `run`, `quota`, **`billing`** (data = `Billing`; sent when a payment, refund or grant changes the account's plan).
 
 ## 5. Reply rendering rules (chat view)
 
@@ -168,7 +176,7 @@ All endpoints are same-origin, JSON in/out. State-changing requests need header 
 
 ## 6. Error codes the UI must handle (all have `err.<code>` strings in i18n.js)
 
-`network unauthorized forbidden not_found rate_limited too_large storage_full internal bad_credentials locked weak_password bad_username username_taken email_taken bad_email bad_birth too_young bad_code too_soon registration_closed limit busy engines_busy not_configured interrupted tts_unavailable asr_unavailable empty bad_attachment`. Unknown codes: show `e.message`.
+`network unauthorized forbidden not_found rate_limited too_large storage_full internal bad_credentials locked weak_password bad_username username_taken email_taken bad_email bad_birth too_young bad_code too_soon registration_closed limit busy engines_busy not_configured interrupted tts_unavailable asr_unavailable empty bad_attachment plan_required billing_off bad_plan telegram_unreachable`. Unknown codes: show `e.message`.
 
 ## 7. Module contracts (exports that other owners rely on)
 
@@ -198,7 +206,7 @@ export function createComposer({ chatId /* null on home */, getChat, onSend({ te
 export function createModelPicker({ getChat, onChange({ model, effort }) }) → { el, refresh(), destroy() }
 ```
 `createComposer`: auto-growing textarea, attach button (+ drag&drop/paste via `attachments.js`), **model selector + reasoning-effort control above the input**, mic (voice message → `startVoiceMessage`), live-voice button (`openLiveVoice`), send/stop. Enter-to-send per `settings.enterSends`. Per-chat draft (via `store`). When the selected model has no messages left: the send button is disabled and the reason (reset countdown, "switch model") is shown. Selecting a model/effort stores it as the account default (`updateSettings`) and sends it with the next message. `chat.js` listens to `voice:speaking`, `project:open`, `chat:reload`, `composer:fill`, `run`/`chat:<id>` (a run started or finished elsewhere → reload), and calls `panel.update(...)`/`panel.setRunning(...)`.
-`createModelPicker`: chip "Quartz 1 ▾" → popover (bottom sheet on phones) with the four models (name, tagline, tier gems, remaining/limit + progress + reset countdown refreshed on `tick`, "no key on server" when `!configured`) and the effort control limited to `model.efforts`.
+`createModelPicker`: chip "Quartz 1.5 ▾" → popover (bottom sheet on phones) with the four models (name, tagline, tier gems, remaining/limit + progress + reset countdown refreshed on `tick`, "no key on server" when `!configured`) and the effort control limited to `model.efforts`.
 
 ### B1 — project
 ```js
@@ -234,11 +242,13 @@ export function openLiveVoice({ chatId /* null → creates one */, model, effort
 ### C2 — settings, notifications, PWA
 ```js
 // views/settings.js
-export function openSettings({ tab? }) → { close() }   // 'profile' | 'appearance' | 'chat' | 'voice' | 'notifications' | 'security' | 'about'
+export function openSettings({ tab? }) → { close() }   // 'profile' | 'plan' (only while the server sells plans) | 'appearance' | 'chat' | 'voice' | 'notifications' | 'security' | 'about'
+// views/billing.js
+export function openPlans({ family?, model?, onUnlocked? }) → { close() } | null   // the plans sheet: choose → pay in Telegram → waits for the confirmation by itself
 // notify.js
 export function initNotifications(); export function pushSupported(); export function pushState(); export async function enablePush(); export async function disablePush(); export async function sendTestPush()
 ```
-`initNotifications()` registers `sw.js`, re-syncs the push subscription when enabled, shows a title badge ("(1) …") + optional sound when a background run finishes while the tab is hidden, and offers notifications once (non-blocking toast) the first time a run starts. `sw.js`: shell cache with network-first for code (never cache `/api/` or `/preview/`), push display, click → focus/open `data.url`. PWA: `manifest.webmanifest`, `favicon.svg`, `icons/icon-192.png icon-512.png icon-maskable-512.png apple-touch-icon.png` (render from `logoSvg()` with Playwright).
+`pwa.js` (`startServiceWorker()`) registers `sw.js` for everyone, including the Android app. `initNotifications()` re-syncs the push subscription when enabled, shows a title badge ("(1) …") + optional sound when a background run finishes while the tab is hidden, and offers notifications once (non-blocking toast) the first time a run starts. `sw.js`: the app shell kept as one complete cache per release — the server writes the build id and the file lists into the worker it sends (`server/lib/shell.js`), so a repeat start needs no network round trips and the app opens offline; a new release downloads in the background and takes over when the app is out of sight (or when the person taps "Update"); `/api/` and `/preview/` are never cached; push display, click → focus/open `data.url`. `early.js` (in `<head>`) starts `/api/session` and `/api/chats` before the scripts have loaded, and `api.js` hands the answers to the app. **The Android app** has no Web Push: the page prints one-way notes to the console (`cairn:theme:light|dark`, `cairn:notify:ask`, `cairn:notify:ask!`, `cairn:reply:{"t","b"}`), which `MainActivity` reads only from scripts under `/js/`; there is still no JavaScript bridge (docs/ANDROID.md). PWA: `manifest.webmanifest`, `favicon.svg`, `icons/icon-192.png icon-512.png icon-maskable-512.png apple-touch-icon.png` (render from `logoSvg()` with Playwright).
 
 ### D — docs and tools
 `README.md`, `docs/{TERMUX,PROVIDERS,MODELS,TUNING,VOICE,TROUBLESHOOTING}.md`, `tools/doctor.js` (checks keys/models/mail/Fish/search/tools), `tools/admin.js` (users, limits, passwords), package.json scripts. Everything verified against the real code and (where possible) the mock stack.

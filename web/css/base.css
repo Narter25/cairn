@@ -16,7 +16,9 @@
   --spring: cubic-bezier(.34, 1.56, .64, 1);
   --dur-1: 120ms; --dur-2: 200ms; --dur-3: 340ms;
   --blur: 18px;
-  --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px);
+  /* The Android app draws the page under its see-through status and navigation bars and reports their height as
+     --cairn-sat / --cairn-sab (MainActivity); browsers and iOS report it through env(). The larger of the two wins. */
+  --safe-t: max(env(safe-area-inset-top, 0px), var(--cairn-sat, 0px)); --safe-b: max(env(safe-area-inset-bottom, 0px), var(--cairn-sab, 0px));
   --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px);
 
   /* light */
@@ -246,6 +248,7 @@ svg.icon { display: block; flex: none; stroke: currentColor; fill: none; stroke-
 @media (max-width: 640px) {
   .modal-backdrop { align-items: end; padding: 0; }
   .modal, .modal.wide, .modal.narrow { width: 100%; max-height: 92vh; border-radius: var(--r-xl) var(--r-xl) 0 0; animation: sheet var(--dur-3) var(--ease); }
+  .modal-body:last-child { padding-bottom: calc(18px + var(--safe-b)); }          /* a sheet without a footer must clear the navigation bar */
 }
 
 html.modal-open, html.modal-open body { overflow: hidden; }

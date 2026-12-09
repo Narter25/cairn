@@ -44,7 +44,7 @@ export const onUserDeleted = (fn) => deleteHooks.push(fn);
 
 export const DEFAULT_SETTINGS = {
   lang: 'en', theme: 'auto', glass: true, voiceId: null, voiceName: null, voiceSpeed: 1,
-  notifyPush: true, notifySound: true, model: 'quartz-1', effort: 'auto', autoSearch: true,
+  notifyPush: true, notifySound: true, model: 'quartz-1.5', effort: 'auto', autoSearch: true,
   perf: 'auto', voiceAutoSend: true, enterSends: 'auto', replyFont: 'serif'
 };
 const SETTING_RULES = {

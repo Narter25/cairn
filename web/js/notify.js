@@ -6,9 +6,20 @@ import { api } from './api.js';
 import { S, on, setting, chatById, navigate } from './state.js';
 
 register({
-  en: { 'notify.ready': 'Reply ready: {title}', 'notify.ready_plain': 'Reply ready', 'notify.blocked': 'Notifications are blocked for this site. Allow them in the browser settings.', 'notify.no_key': 'Push is not set up on the server.' },
-  ru: { 'notify.ready': 'Ответ готов: {title}', 'notify.ready_plain': 'Ответ готов', 'notify.blocked': 'Уведомления для этого сайта заблокированы. Разрешите их в настройках браузера.', 'notify.no_key': 'Push-уведомления не настроены на сервере.' }
+  en: { 'notify.ready': 'Reply ready: {title}', 'notify.ready_plain': 'Reply ready', 'notify.blocked': 'Notifications are blocked for this site. Allow them in the browser settings.', 'notify.no_key': 'Push is not set up on the server.', 'notify.test_body': 'This is a test notification.' },
+  ru: { 'notify.ready': 'Ответ готов: {title}', 'notify.ready_plain': 'Ответ готов', 'notify.blocked': 'Уведомления для этого сайта заблокированы. Разрешите их в настройках браузера.', 'notify.no_key': 'Push-уведомления не настроены на сервере.', 'notify.test_body': 'Это тестовое уведомление.' }
 });
+
+// ── the Android app ──
+// An Android web view has no Web Push, so the app shell shows the notification instead. The page tells it with one console line
+// ("cairn:…", read only from our own scripts); the shell shows it while the app is in the background. Shells older than 1.1.0 cannot.
+const appVersion = /CairnApp\/(\d+)\.(\d+)/.exec(navigator.userAgent);
+export const inApp = Boolean(appVersion);
+export const appCanNotify = inApp && (Number(appVersion[1]) > 1 || Number(appVersion[2]) >= 1);
+const signal = (line) => { try { console.info(`cairn:${line}`); } catch { /* ignore */ } };
+const inBackground = () => document.visibilityState === 'hidden' || window.__cairnBg === true;
+const notifyApp = (body) => signal(`reply:${JSON.stringify({ t: 'Cairn', b: String(body).slice(0, 140) })}`);
+const askApp = () => { if (appCanNotify && setting('notifyPush') !== false) signal('notify:ask'); };
 
 const localError = (message) => Object.assign(new Error(message), { local: message });
 let subscribed = false;
@@ -16,6 +27,7 @@ let subscribed = false;
 export const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 /** 'unsupported' | 'insecure' | 'blocked' | 'on' | 'off' (call refreshPushState() first to learn about an existing subscription). */
 export function pushState() {
+  if (inApp) return appCanNotify ? (subscribed ? 'on' : 'off') : 'app_old';
   if (!window.isSecureContext) return 'insecure';
   if (!pushSupported()) return 'unsupported';
   if (Notification.permission === 'denied') return 'blocked';
@@ -27,6 +39,7 @@ async function registration() {
   return reg.active ? reg : navigator.serviceWorker.ready;
 }
 export async function refreshPushState() {
+  if (inApp) { subscribed = setting('notifyPush') !== false; return pushState(); }
   try { const reg = pushSupported() && window.isSecureContext ? await registration() : null; subscribed = !!(await reg?.pushManager?.getSubscription()); } catch { subscribed = false; }
   return pushState();
 }
@@ -34,6 +47,7 @@ const b64ToBytes = (s) => { const p = '='.repeat((4 - (s.length % 4)) % 4); cons
 
 /** Ask for permission, subscribe and tell the server. Throws an Error with `.local` (a readable message) on failure. */
 export async function enablePush() {
+  if (inApp) { signal('notify:ask!'); subscribed = true; return true; }      // the app asks Android for its permission
   if (!window.isSecureContext) throw localError(t('notify.blocked'));
   if (!pushSupported()) throw localError(t('notify.blocked'));
   const perm = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
@@ -48,13 +62,17 @@ export async function enablePush() {
   return true;
 }
 export async function disablePush() {
+  if (inApp) { subscribed = false; return; }
   try {
     const reg = await registration(); const sub = await reg?.pushManager?.getSubscription();
     if (sub) { await api.post('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
   } catch { /* ignore */ }
   subscribed = false;
 }
-export const sendTestPush = () => api.post('/api/push/test');
+export function sendTestPush() {
+  if (inApp) { setTimeout(() => notifyApp(t('notify.test_body')), 5000); return Promise.resolve({ app: true }); }   // time to switch to another app
+  return api.post('/api/push/test');
+}
 
 // ── in-page cues ──
 let actx = null;
@@ -77,11 +95,15 @@ const clearMark = () => { if (document.visibilityState === 'visible' && document
 
 function onRun(d = {}) {
   if (d.status !== 'finished') return;
-  const hidden = document.visibilityState === 'hidden';
+  const hidden = inBackground();
   const open = S.route?.name === 'chat' && S.route.id === d.chatId;
   if (open && !hidden) return;                                        // the person is reading it right now
   const title = chatById(d.chatId)?.title;
-  if (hidden) markTitle(); else toast(title ? t('notify.ready', { title }) : t('notify.ready_plain'), { type: d.ok === false ? 'error' : 'success' });
+  const text = title ? t('notify.ready', { title }) : t('notify.ready_plain');
+  if (hidden) {
+    markTitle();
+    if (appCanNotify && setting('notifyPush') !== false && d.ok !== false) notifyApp(text);
+  } else toast(text, { type: d.ok === false ? 'error' : 'success' });
   if (setting('notifySound') !== false && d.ok !== false) chime();
 }
 
@@ -97,8 +119,9 @@ async function syncSubscription() {
 }
 
 export function initNotifications() {
-  if ('serviceWorker' in navigator && window.isSecureContext) {
-    navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(syncSubscription).catch(() => {});
+  if (inApp) { on('signed-in', askApp); if (S.user) askApp(); }
+  if (!inApp && 'serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.ready.then(syncSubscription).catch(() => {});             // pwa.js registers the worker
     navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.type === 'open' && typeof e.data.url === 'string' && e.data.url.startsWith('/')) navigate(e.data.url); });
   }
   on('run', onRun);

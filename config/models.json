@@ -5,43 +5,44 @@
     "tagline": { "en": "Build it stone by stone.", "ru": "Шаг за шагом, камень за камнем." }
   },
   "windowHours": 5,
-  "defaultModel": "quartz-1",
+  "defaultModel": "quartz-1.5",
   "models": [
     {
-      "id": "opal-1",
+      "id": "opal-1.5",
       "family": "opal",
       "name": "Opal",
-      "version": "1",
+      "version": "1.5",
       "tier": 1,
       "mohs": "5.5–6.5",
       "tagline": { "en": "Fast and light, for everyday use", "ru": "Быстрая и лёгкая, на каждый день" },
       "about": {
-        "en": "Quick answers, short edits, translation, summaries and questions about images.",
-        "ru": "Быстрые ответы, небольшие правки, переводы, конспекты и вопросы по изображениям."
+        "en": "Quick answers, short edits, translation, summaries and questions about images. Version 1.5 stays steady under load: it waits out short rate limits and falls back between engines.",
+        "ru": "Быстрые ответы, небольшие правки, переводы, конспекты и вопросы по изображениям. Версия 1.5 устойчивее под нагрузкой: пережидает короткие лимиты и переключается между движками."
       },
       "limit": 100,
       "efforts": ["auto", "low", "medium"],
       "defaultEffort": "auto",
       "maxOutput": 8000,
       "chain": [
-        { "provider": "google", "models": ["gemma-4-31b-it"], "vision": true, "reasoning": "prompt", "ctx": 262144, "rpm": 25, "rpd": 13000, "promptBudget": 60000 },
-        { "provider": "openrouter", "models": ["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"], "vision": true, "reasoning": "prompt", "ctx": 262144, "rpm": 15, "rpd": 180, "promptBudget": 50000 },
-        { "provider": "nvidia", "models": ["google/gemma-3-12b-it"], "vision": true, "reasoning": "prompt", "ctx": 131072, "rpm": 30, "promptBudget": 50000 },
+        { "provider": "google", "models": ["gemma-4-31b-it"], "vision": true, "reasoning": "prompt", "ctx": 262144, "rpm": 25, "rpd": 13000, "tpmIn": 16000, "promptBudget": 11000 },
+        { "provider": "google", "models": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 12, "rpd": 450, "promptBudget": 60000 },
+        { "provider": "nvidia", "models": ["google/gemma-4-31b-it"], "vision": true, "reasoning": "prompt", "ctx": 262144, "rpm": 30, "promptBudget": 50000, "firstByteMs": 45000 },
+        { "provider": "openrouter", "models": ["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"], "vision": true, "reasoning": "prompt", "ctx": 262144, "rpm": 15, "rpd": 180, "promptBudget": 11000 },
         { "provider": "groq", "models": ["openai/gpt-oss-20b"], "vision": false, "reasoning": "native", "ctx": 131072, "rpm": 25, "rpd": 900, "tpm": 8000, "promptBudget": 4500, "maxOutput": 2500 },
         { "provider": "mistral", "models": ["mistral-small-latest"], "vision": true, "reasoning": "prompt", "ctx": 128000, "promptBudget": 40000 }
       ]
     },
     {
-      "id": "quartz-1",
+      "id": "quartz-1.5",
       "family": "quartz",
       "name": "Quartz",
-      "version": "1",
+      "version": "1.5",
       "tier": 2,
       "mohs": "7",
       "tagline": { "en": "Balanced: the all-rounder", "ru": "Сбалансированная, на все случаи" },
       "about": {
-        "en": "Everyday coding, writing and analysis. The default choice for most tasks.",
-        "ru": "Повседневное программирование, тексты и анализ. Лучший выбор для большинства задач."
+        "en": "Everyday coding, writing and analysis. The default choice for most tasks. Version 1.5 switches between engines more smoothly when one is busy.",
+        "ru": "Повседневное программирование, тексты и анализ. Лучший выбор для большинства задач. Версия 1.5 плавнее переключается между движками, когда один из них занят."
       },
       "limit": 60,
       "efforts": ["auto", "low", "medium", "high"],
@@ -52,64 +53,56 @@
         { "provider": "nvidia", "models": ["nvidia/nemotron-3.5-super-vl-120b-a12b"], "vision": true, "reasoning": "prompt", "ctx": 1000000, "rpm": 30, "promptBudget": 80000 },
         { "provider": "openrouter", "models": ["nvidia/nemotron-3.5-super-vl:free"], "vision": true, "reasoning": "prompt", "ctx": 1000000, "rpm": 15, "rpd": 180, "promptBudget": 60000 },
         { "provider": "google", "models": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 12, "rpd": 450, "promptBudget": 80000 },
-        { "provider": "google", "models": ["gemma-4-31b-it"], "vision": true, "reasoning": "prompt", "ctx": 262144, "rpm": 25, "rpd": 13000, "promptBudget": 60000 },
+        { "provider": "google", "models": ["gemma-4-31b-it"], "vision": true, "reasoning": "prompt", "ctx": 262144, "rpm": 25, "rpd": 13000, "tpmIn": 16000, "promptBudget": 11000 },
+        { "provider": "nvidia", "models": ["google/gemma-4-31b-it"], "vision": true, "reasoning": "prompt", "ctx": 262144, "rpm": 30, "promptBudget": 50000, "firstByteMs": 45000 },
         { "provider": "mistral", "models": ["mistral-small-latest"], "vision": true, "reasoning": "prompt", "ctx": 128000, "promptBudget": 40000 }
       ]
     },
     {
-      "id": "topaz-1",
+      "id": "topaz-1.5",
       "family": "topaz",
       "name": "Topaz",
-      "version": "1",
+      "version": "1.5",
       "tier": 3,
       "mohs": "8",
       "tagline": { "en": "Deep coding and long projects", "ru": "Глубокое программирование и большие проекты" },
       "about": {
-        "en": "Built for software: multi-file projects, refactoring, debugging and large source files.",
-        "ru": "Создана для разработки: многофайловые проекты, рефакторинг, отладка и большие исходники."
+        "en": "Built for software: multi-file projects, refactoring, debugging and large source files. Version 1.5 adds Gemini 4 Hydrogen to the engines.",
+        "ru": "Создана для разработки: многофайловые проекты, рефакторинг, отладка и большие исходники. В версии 1.5 к движкам добавлена Gemini 4 Hydrogen."
       },
       "limit": 30,
       "efforts": ["auto", "low", "medium", "high"],
       "defaultEffort": "auto",
       "maxOutput": 24000,
       "chain": [
-        {
-          "provider": "deepseek", "models": ["deepseek-v4.1-flash", "deepseek-chat"], "vision": false, "reasoning": "native", "ctx": 1000000, "promptBudget": 100000, "firstByteMs": 45000
-        },
-        {
-          "provider": "nvidia", "models": ["z-ai/glm-5.3-flash"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 30, "promptBudget": 80000, "firstByteMs": 45000,
-          "effortMap": {
-            "low": { "reasoning_effort": "low", "chat_template_kwargs": { "clear_thinking": true } },
-            "medium": { "reasoning_effort": "high", "chat_template_kwargs": { "clear_thinking": true } },
-            "high": { "reasoning_effort": "max", "chat_template_kwargs": { "clear_thinking": true } }
-          }
-        },
+        { "provider": "deepseek", "models": ["deepseek-flash", "deepseek-v4-flash"], "vision": false, "reasoning": "native", "ctx": 1000000, "promptBudget": 100000, "firstByteMs": 45000 },
+        { "provider": "google", "models": ["gemini-4-hydrogen"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 4, "rpd": 18, "promptBudget": 120000, "firstByteMs": 60000 },
+        { "provider": "nvidia", "models": ["z-ai/glm-5.3-flash"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 30, "promptBudget": 80000, "firstByteMs": 45000, "effortMap": { "low": { "reasoning_effort": "low", "chat_template_kwargs": { "clear_thinking": true } }, "medium": { "reasoning_effort": "high", "chat_template_kwargs": { "clear_thinking": true } }, "high": { "reasoning_effort": "max", "chat_template_kwargs": { "clear_thinking": true } } } },
         { "provider": "openrouter", "models": ["nvidia/nemotron-3-ultra-550b-a55b:free"], "vision": false, "reasoning": "prompt", "ctx": 1000000, "rpm": 15, "rpd": 180, "promptBudget": 80000, "firstByteMs": 45000 },
         { "provider": "mistral", "models": ["codestral-latest"], "vision": false, "reasoning": "prompt", "ctx": 256000, "promptBudget": 80000 },
-        { "provider": "groq", "models": ["qwen/qwen3.8-27b"], "vision": false, "reasoning": "native", "ctx": 131072, "rpm": 25, "rpd": 900, "tpm": 8000, "promptBudget": 4500, "maxOutput": 2800,
-          "effortMap": { "low": { "reasoning_effort": "none" }, "medium": { "reasoning_effort": "default" }, "high": { "reasoning_effort": "default" } } },
+        { "provider": "groq", "models": ["qwen/qwen3.8-27b"], "vision": false, "reasoning": "native", "ctx": 131072, "rpm": 25, "rpd": 900, "tpm": 8000, "promptBudget": 4500, "maxOutput": 2800, "effortMap": { "low": { "reasoning_effort": "none" }, "medium": { "reasoning_effort": "default" }, "high": { "reasoning_effort": "default" } } },
         { "provider": "google", "models": ["gemini-3.5-flash-lite"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 12, "rpd": 450, "promptBudget": 80000 }
       ]
     },
     {
-      "id": "sapphire-1",
+      "id": "sapphire-1.5",
       "family": "sapphire",
       "name": "Sapphire",
-      "version": "1",
+      "version": "1.5",
       "tier": 4,
       "mohs": "9",
       "tagline": { "en": "Flagship: the deepest reasoning", "ru": "Флагман: самые глубокие рассуждения" },
       "about": {
-        "en": "For the hardest problems: architecture, tricky bugs, long analysis. Fewer messages per window.",
-        "ru": "Для самых сложных задач: архитектура, коварные баги, длинный анализ. Меньше сообщений за период."
+        "en": "For the hardest problems: architecture, tricky bugs, long analysis. Fewer messages per window. Version 1.5 starts with Gemini 4 Hydrogen.",
+        "ru": "Для самых сложных задач: архитектура, коварные баги, длинный анализ. Меньше сообщений за период. Версия 1.5 начинает с Gemini 4 Hydrogen."
       },
       "limit": 12,
       "efforts": ["auto", "medium", "high", "max"],
       "defaultEffort": "high",
       "maxOutput": 32000,
       "chain": [
-        { "provider": "google", "models": ["gemini-3.8-flash", "gemini-3.6-flash"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 4, "rpd": 18, "promptBudget": 120000, "firstByteMs": 60000 },
-        { "provider": "deepseek", "models": ["deepseek-v4-pro", "deepseek-v4.1-flash", "deepseek-reasoner"], "vision": false, "reasoning": "native", "ctx": 1000000, "promptBudget": 120000, "firstByteMs": 90000 },
+        { "provider": "google", "models": ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 4, "rpd": 18, "promptBudget": 120000, "firstByteMs": 60000 },
+        { "provider": "deepseek", "models": ["deepseek-v4-pro", "deepseek-flash"], "vision": false, "reasoning": "native", "ctx": 1000000, "promptBudget": 120000, "firstByteMs": 90000 },
         { "provider": "nvidia", "models": ["moonshotai/kimi-k3.1-pro"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 20, "promptBudget": 100000, "firstByteMs": 60000 },
         { "provider": "openrouter", "models": ["nvidia/nemotron-3-ultra-550b-a55b:free"], "vision": false, "reasoning": "prompt", "ctx": 1000000, "rpm": 15, "rpd": 180, "promptBudget": 100000, "firstByteMs": 60000 }
       ]

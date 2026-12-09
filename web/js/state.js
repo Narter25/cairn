@@ -23,10 +23,11 @@ export const S = {
   app: { version: '', assistant: 'Cairn', company: 'Fieldstone Labs', tagline: '' },
   user: null,                 // public user (see docs/API.md) or null when signed out
   models: [],                 // [{ id, family, name, version, label, tier, mohs, tagline, about, efforts, defaultEffort, limit, vision, configured }]
-  defaultModel: 'quartz-1',
+  defaultModel: 'quartz-1.5',
   windowHours: 5,
   quota: {},                  // modelId → { model, limit, used, remaining, resetsAt, windowMs }
   features: { tts: false, asr: false, mail: false, registration: true, minAge: 13, maxUploadMb: 25, push: true },
+  billing: { enabled: false },   // paid plans: { enabled, bot, plans, families, active, locked, sub, owner } (see docs/API.md)
   vapidKey: null,
   chats: [],                  // sidebar list, pinned first then newest first
   chatsLoaded: false,
@@ -39,7 +40,7 @@ export const S = {
 
 export const DEFAULT_SETTINGS = {
   lang: 'en', theme: 'auto', glass: true, voiceId: null, voiceName: null, voiceSpeed: 1, notifyPush: true, notifySound: true,
-  model: 'quartz-1', effort: 'auto', autoSearch: true, perf: 'auto', voiceAutoSend: true, enterSends: 'auto', replyFont: 'serif'
+  model: 'quartz-1.5', effort: 'auto', autoSearch: true, perf: 'auto', voiceAutoSend: true, enterSends: 'auto', replyFont: 'serif'
 };
 
 export const settings = () => ({ ...DEFAULT_SETTINGS, ...(S.user?.settings || {}) });
@@ -72,11 +73,19 @@ export function applyAppearance() {
   setLang(s.lang === 'ru' ? 'ru' : 'en');
   requestAnimationFrame(syncThemeColor);
 }
+const IN_APP = /CairnApp\//.test(navigator.userAgent);
+let barTheme = '';
 function syncThemeColor() {
   let m = document.querySelector('meta[name="theme-color"]:not([media])');
   if (!m) { m = document.createElement('meta'); m.name = 'theme-color'; document.head.append(m); }
   document.querySelectorAll('meta[name="theme-color"][media]').forEach(x => x.remove());
-  m.content = getComputedStyle(document.body).backgroundColor || '#F5F6F8';
+  const bg = getComputedStyle(document.body).backgroundColor || '#F5F6F8';
+  m.content = bg;
+  if (IN_APP) {                                       // the Android app draws its status/navigation bar icons dark or light to match
+    const [r, g, b] = (bg.match(/[\d.]+/g) || [245, 246, 248]).map(Number);
+    const mode = 0.299 * r + 0.587 * g + 0.114 * b > 150 ? 'light' : 'dark';
+    if (mode !== barTheme) { barTheme = mode; try { console.info(`cairn:theme:${mode}`); } catch { /* ignore */ } }
+  }
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => requestAnimationFrame(syncThemeColor));
 
@@ -112,10 +121,12 @@ export function applyPayload(p) {
   if (p.windowHours) S.windowHours = p.windowHours;
   if (p.quota !== undefined) S.quota = p.quota || {};
   if (p.features) S.features = { ...S.features, ...p.features };
+  if (p.billing) S.billing = p.billing;
   if ('vapidKey' in p) S.vapidKey = p.vapidKey;
   applyAppearance();
-  emit('user', S.user); emit('models', S.models); emit('quota', S.quota);
+  emit('user', S.user); emit('models', S.models); emit('quota', S.quota); emit('billing', S.billing);
 }
+export function setBilling(b) { S.billing = b?.enabled ? b : { enabled: false }; emit('billing', S.billing); }
 /** Responses shaped { user } (profile, avatar, e-mail confirmation). */
 export function mergeUser(user) { S.user = user; applyAppearance(); emit('user', S.user); }
 
@@ -143,6 +154,10 @@ export function updateSettings(patch) {
 // ───────────── models and quota ─────────────
 export const modelById = (id) => S.models.find(m => m.id === id) || null;
 export const modelLabel = (id) => modelById(id)?.label || id || '';
+/** A model that needs a paid plan this account has not got (always false while the server has no payment bot). */
+export const modelLocked = (m) => Boolean(m && S.billing?.enabled && S.billing.locked?.[m.family || m.id]);
+/** The cheapest plan that opens a model family, or null. */
+export const planForFamily = (family) => (S.billing?.plans || []).filter(p => p.unlocks.includes(family)).sort((a, b) => a.prices.month - b.prices.month)[0] || null;
 export function setQuota(q) {
   if (!q || !q.model) return;
   S.quota = { ...S.quota, [q.model]: q };
@@ -230,6 +245,7 @@ function connectStream() {
       emit('runs'); emit('run', d);
     },
     quota: (q) => setQuota(q),
+    billing: (b) => setBilling(b),
     state: (s) => { S.stream = s === 'down' ? 'down' : 'open'; emit('stream', S.stream); if (s === 'reopened') refreshChats().catch(() => {}); }
   });
 }
@@ -255,7 +271,7 @@ function afterSignOut(expired = false) {
   live = false; S.codeMail = null;
   streamHandle?.close(); streamHandle = null;
   stopPresence();
-  S.chats = []; S.chatsLoaded = false; S.runs = new Map(); S.quota = {};
+  S.chats = []; S.chatsLoaded = false; S.runs = new Map(); S.quota = {}; S.billing = { enabled: false };
   setSidebar(false);
   emit('chats'); emit('runs');
   emit('signed-out', { expired });

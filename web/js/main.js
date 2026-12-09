@@ -15,6 +15,7 @@ import './views/settings.js';
 import './voice.js';
 import './attachments.js';
 import { initNotifications } from './notify.js';
+import { startServiceWorker } from './pwa.js';
 
 register({
   en: { 'shell.reconnecting': 'Reconnecting…' },
@@ -105,3 +106,4 @@ addEventListener('keydown', (e) => {
 try { await boot(); } catch (e) { console.error(e); }
 S.ready = true;
 render();
+startServiceWorker();
