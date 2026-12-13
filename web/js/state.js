@@ -34,8 +34,9 @@ export const S = {
   runs: new Map(),            // chatId → runId for runs that are active on the server right now
   stream: 'open',             // 'open' | 'down' (account event stream)
   codeMail: null,             // what became of the confirmation e-mail sent at sign-up: 'sent' | 'failed' | 'limit' | 'off' | null
-  route: { name: 'home' },    // { name: 'home' } | { name: 'chat', id } | { name: 'shared', token }
-  sidebarOpen: false
+  route: { name: 'home' },    // { name: 'home' } | { name: 'chat', id } | { name: 'artifacts' } | { name: 'shared', token }
+  sidebarOpen: false,
+  openProject: null           // one-shot intent: id of the chat whose project panel the chat view opens (on the preview tab) when it mounts
 };
 
 export const DEFAULT_SETTINGS = {
@@ -222,7 +223,15 @@ export function parseRoute(path = location.pathname) {
   let m;
   if ((m = /^\/c\/([A-Za-z0-9_-]+)\/?$/.exec(path))) return { name: 'chat', id: m[1] };
   if ((m = /^\/s\/([A-Za-z0-9_-]+)\/?$/.exec(path))) return { name: 'shared', token: m[1] };
+  if (/^\/artifacts\/?$/.test(path)) return { name: 'artifacts' };
   return { name: 'home' };
+}
+/** The Artifacts screen asks for a chat's project to be opened; the chat view takes the request once, when it mounts (it only hears 'project:open' after that). */
+export function openProjectOf(chatId) { S.openProject = chatId; }
+export function takeProjectIntent(chatId) {
+  const hit = S.openProject === chatId;
+  S.openProject = null;
+  return hit;
 }
 export function navigate(path, { replace = false } = {}) {
   if (path !== location.pathname + location.search) history[replace ? 'replaceState' : 'pushState']({}, '', path);

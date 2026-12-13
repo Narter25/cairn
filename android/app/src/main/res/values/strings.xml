@@ -20,4 +20,47 @@
     <string name="notify_denied">Notifications are off for Cairn. Turn them on in the Android settings.</string>
     <string name="ok">OK</string>
     <string name="cancel">Cancel</string>
+
+    <!-- the error screen: one cause, up to three lines of advice and the one button that may help -->
+    <string name="diag_checking">Checking the connection…</string>
+    <string name="diag_copy">Copy details</string>
+    <string name="diag_copied">Details copied</string>
+    <string name="fix_date">Open date &amp; time settings</string>
+    <string name="fix_network">Sign in to the network</string>
+    <string name="fix_webview">Update WebView</string>
+    <string name="fix_app_settings">Open app settings</string>
+    <string name="fix_store">Open Google Play</string>
+    <string name="clock_title">The date or time on this phone looks wrong</string>
+    <string name="clock_reason">A secure connection is checked against the clock. With a wrong date or time, the server’s certificate looks expired or not yet valid.</string>
+    <string name="captive_title">The network asks you to sign in</string>
+    <string name="captive_reason">This Wi-Fi network wants a sign-in (a café, a hotel or a work network) before it lets you reach the server.</string>
+    <string name="userca_title">A certificate added to this phone gets in the way</string>
+    <string name="userca_reason">The connection passes through a certificate that was installed on this phone (an antivirus, a company filter or a VPN app). Apps do not trust such certificates.</string>
+    <string name="mitm_title">The certificate does not match the server</string>
+    <string name="mitm_reason">The server’s certificate does not fit the address, or it was not issued by a public authority. Something between you and the server (a proxy, a filter, a public Wi-Fi) may be replacing it.</string>
+    <string name="trust_title">The server’s certificate is not trusted</string>
+    <string name="webview_title">The built-in browser rejects the certificate</string>
+    <string name="webview_reason">Android accepts the server’s certificate, but Android System WebView does not. WebView is most likely out of date.</string>
+    <string name="unreachable_reason">The server does not answer: there may be no internet, a DNS problem, or the server may be down.</string>
+    <string name="nowebview_title">Android System WebView is missing</string>
+    <string name="nowebview_reason">Cairn shows its pages with Android System WebView, but it is turned off or not installed on this phone.</string>
+    <string name="hint_clock_auto">Turn on automatic date, time and time zone in the Android settings.</string>
+    <string name="hint_clock_expired">If the date is correct, the server’s certificate may have expired: tell the server owner.</string>
+    <string name="hint_come_back">Come back to Cairn afterwards: it tries again by itself.</string>
+    <string name="hint_sign_in">Tap “Sign in to the network” and finish the sign-in page.</string>
+    <string name="hint_stop_filter">Pause HTTPS scanning in your antivirus, VPN or ad-blocking app.</string>
+    <string name="hint_other_network">Try another network, for example mobile data.</string>
+    <string name="hint_remove_user_ca">Or remove the extra certificate: Settings → Security → Encryption &amp; credentials → User credentials.</string>
+    <string name="hint_stop_vpn_proxy">Turn off any VPN, proxy or traffic filter and try again.</string>
+    <string name="hint_owner_cert">Server owner: the certificate must be issued for this exact address by a public authority.</string>
+    <string name="hint_old_android">Android 7.0 and older do not know some newer root certificates (for example Let’s Encrypt’s ISRG Root X1). Update Android if you can.</string>
+    <string name="hint_owner_chain">Server owner: check that the server sends the whole certificate chain, including the intermediate certificates.</string>
+    <string name="hint_update_webview">Update Android System WebView and Google Chrome in Google Play.</string>
+    <string name="hint_restart_app">Then close Cairn completely and open it again.</string>
+    <string name="hint_check_internet">Check that Wi-Fi or mobile data works, for example by opening any site in the browser.</string>
+    <string name="hint_stop_vpn_dns">Turn off VPN and Private DNS for a minute and try again.</string>
+    <string name="hint_server_down">If other sites open, the server itself may be down: try later or tell the server owner.</string>
+    <string name="hint_try_later">Try again in a moment.</string>
+    <string name="hint_send_details">If it keeps happening, copy the details and send them to the server owner.</string>
+    <string name="hint_webview_missing">Turn Android System WebView on in the app settings, or install it from Google Play.</string>
 </resources>

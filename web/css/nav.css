@@ -1,0 +1,85 @@
+/* Bottom navigation (phones) and the Artifacts screen. Linked after every other stylesheet so it wins where it meets them.
+   Only tokens from base.css. */
+
+/* ── bottom navigation ── a flex child of .shell-main under .shell-content, so the content ends where the bar begins */
+.tabbar { display: none; }
+.tabbar-track { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); height: 56px; }
+
+/* the sliding highlight: one element that travels to the selected cell (transform only) */
+.tab-ind { position: absolute; inset: 0 auto 0 0; width: 25%; pointer-events: none; transform: translateX(calc(var(--i, 0) * 100%)); transition: transform var(--dur-3) var(--ease); }
+.tab-ind::before { content: ""; position: absolute; left: 50%; top: 6px; width: 56px; height: 30px; margin-left: -28px; border-radius: var(--r-pill); background: var(--accent-soft); }
+.tabbar-track[data-sel="none"] .tab-ind { opacity: 0; }
+
+.tab {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; height: 56px; padding: 6px 2px 0;
+  color: var(--muted); font: 500 11.5px/1.1 var(--font); text-decoration: none; touch-action: manipulation;
+  -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+  transition: transform var(--dur-1) var(--ease), color var(--dur-2) var(--ease);
+}
+.tab:hover { text-decoration: none; }
+.tab:active { transform: scale(.96); }
+.tab:focus-visible { outline-offset: -4px; border-radius: var(--r-m); }
+.tab-ico { position: relative; display: grid; place-items: center; flex: none; width: 56px; height: 30px; }
+/* outline → fill: the first shape of the icon is its closed silhouette */
+.tab-ico .icon > :first-child { fill: transparent; transition: fill var(--dur-2) var(--ease); }
+.tab-lbl { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: font-weight var(--dur-2) var(--ease); }
+.tab[aria-current="page"] { color: var(--accent-text); }
+.tab[aria-current="page"] .tab-lbl { font-weight: 650; }
+.tab[aria-current="page"] .tab-ico .icon > :first-child { fill: var(--accent); }
+
+/* a small spring when a tab becomes the selected one (the class is added by tabbar.js for that moment only) */
+@keyframes tab-pop { 0% { transform: scale(1); } 45% { transform: scale(1.12); } 100% { transform: scale(1); } }
+.tab-ico.pop { animation: tab-pop var(--dur-3) var(--spring); }
+
+/* Chats: a new reply or an answer in progress */
+.tab-dot { position: absolute; top: 1px; right: 13px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); opacity: 0; transform: scale(.4); transition: opacity var(--dur-2) var(--ease), transform var(--dur-3) var(--spring); }
+.tab-dot.on { opacity: 1; transform: none; }
+
+@media (max-width: 760px) {
+  .tabbar { display: block; flex: none; height: calc(56px + var(--safe-b)); padding: 0 var(--safe-r) var(--safe-b) var(--safe-l); background: var(--surface); border-top: 1px solid var(--border); }
+  html.kb-open .tabbar, .tabbar.kb { display: none; }                 /* .kb: the Android shell shrinks the web view itself, which html.kb-open cannot see */
+  /* the bar already clears the system navigation bar, so what sits above it must not clear it a second time */
+  .shell-content { --safe-b: 0px; }
+  /* toasts and the update pill float above the bar instead of covering it */
+  html.has-tabbar:not(.kb-open):not(.modal-open) .toast-host { bottom: calc(74px + var(--safe-b)); }
+  html.has-tabbar:not(.kb-open) .update-pill { bottom: calc(142px + var(--safe-b)); }
+}
+
+/* ── Artifacts ── */
+.artifacts { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px calc(24px + var(--safe-b)); }
+.art-inner { width: min(100%, 720px); margin: 0 auto; }
+.art-head { padding: 6px 2px 16px; }
+.art-title { margin: 0; font: 500 clamp(26px, 4.4vw, 34px)/1.2 var(--serif); letter-spacing: -.018em; }
+.art-lead { margin: 6px 0 0; font-size: 14px; color: var(--muted); }
+.art-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.art-card {
+  display: grid; gap: 14px; padding: 14px; border-radius: var(--r-l); cursor: pointer;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-1);
+  transition: transform var(--dur-1) var(--ease), border-color var(--dur-2) var(--ease);
+}
+.art-card:hover { border-color: var(--border-strong); }
+.art-card:active { transform: scale(.985); }
+.art-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.art-ico { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: var(--r-m); color: var(--accent-text); background: var(--accent-soft); }
+.art-text { display: grid; gap: 2px; min-width: 0; }
+.art-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 15.5px; font-weight: 620; line-height: 1.3; }
+.art-meta { font-size: 13px; color: var(--muted); }
+.art-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.art-actions .btn { --h: 44px; flex: 1 1 140px; }
+.art-skel { height: 118px; border-radius: var(--r-l); }
+.art-empty { display: grid; justify-items: center; gap: 6px; padding: 56px 16px; text-align: center; font-size: 14px; animation: rise .4s var(--ease); }
+.art-empty b { font-size: 16px; font-weight: 620; }
+.art-empty-ico { display: grid; place-items: center; width: 56px; height: 56px; margin-bottom: 8px; border-radius: 50%; color: var(--accent-text); background: var(--accent-soft); }
+
+/* ── a new screen enters from the side its tab lies on ── js/main.js sets data-enter="fwd|back" on .shell-content and has already removed
+   the old screen, so only one thing moves: 14px and a fade. A chat moves its column, not the section itself, because a transform on the
+   section would turn it into the containing block of the project panel's fixed overlay. */
+@keyframes enter { from { opacity: 0; transform: translateX(var(--enter-x, 0px)); } }
+.shell-content[data-enter="fwd"] { --enter-x: 14px; }
+.shell-content[data-enter="back"] { --enter-x: -14px; }
+.shell-content[data-enter] > .home, .shell-content[data-enter] > .artifacts, .shell-content[data-enter] > .chat > .chat-main { animation: enter var(--dur-2) var(--ease); }
+.shell-content[data-enter] > .home .home-hero { animation: none; }       /* its own rise would stack on the slide */
+
+/* a slow device: a fade only, no movement and no springs */
+:root[data-perf="low"] .shell-content[data-enter] { --enter-x: 0px; }
+:root[data-perf="low"] .tab-ico.pop { animation: none; }

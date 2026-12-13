@@ -1,11 +1,12 @@
 // App shell: sidebar with the chat list, top bar and the content slot where home / chat mount.
-import { h, icon, iconButton, button, openMenu, openModal, confirmDialog, promptDialog, toast, copyText, avatarEl, saveAs, store, isMobile, rafThrottle, spinner } from '../ui.js';
+import { h, icon, iconButton, button, openMenu, openModal, confirmDialog, promptDialog, toast, copyText, avatarEl, saveAs, store, isMobile, rafThrottle, spinner, onBack } from '../ui.js';
 import { register, t, onLang, dayBucket } from '../i18n.js';
 import { S, on, navigate, setSidebar, chatById, upsertChat, removeChat, isRunning, quotaView, currentModelId, modelById, reportError } from '../state.js';
 import { api, urls } from '../api.js';
 import { logo } from '../logo.js';
 import { openSettings } from './settings.js';
 import { openVerifyEmail } from './auth.js';
+import { createTabbar } from './tabbar.js';
 
 register({
   en: {
@@ -17,7 +18,17 @@ register({
     'shell.export': 'Export as Markdown', 'shell.verify_banner': 'Confirm your e-mail so you can recover your password.', 'shell.verify_action': 'Confirm',
     'shell.account': 'Account and settings', 'shell.quota_line': '{model} · {left} of {limit} left', 'shell.quota_used_up': '{model} · limit reached',
     'shell.running': 'Working…', 'shell.unread': 'New reply', 'shell.has_project': 'Has a project', 'shell.shared': 'Shared', 'shell.chat_options': 'Chat options',
-    'shell.greet_morning': 'Good morning, {name}', 'shell.greet_afternoon': 'Good afternoon, {name}', 'shell.greet_evening': 'Good evening, {name}', 'shell.greet_night': 'Hello, {name}'
+    // home greeting: shell.greet_<part of the day>_<n>, the weekend ones and the first visit (js/greeting.js picks one; keep both languages in step)
+    'shell.greet_morning_1': 'Good morning, {name}', 'shell.greet_morning_2': 'A new day, a new stone, {name}', 'shell.greet_morning_3': 'Morning, {name}. What shall we build?',
+    'shell.greet_morning_4': 'Fresh start, {name}', 'shell.greet_morning_5': 'Let’s lay the first stone of the day', 'shell.greet_morning_6': 'Bright and early, {name}',
+    'shell.greet_afternoon_1': 'Good afternoon, {name}', 'shell.greet_afternoon_2': 'What are we building today, {name}?', 'shell.greet_afternoon_3': 'Step by step, {name}',
+    'shell.greet_afternoon_4': 'Hello, {name}. What’s next?', 'shell.greet_afternoon_5': 'Back to the build, {name}?', 'shell.greet_afternoon_6': 'Stone by stone, {name}',
+    'shell.greet_evening_1': 'Good evening, {name}', 'shell.greet_evening_2': 'Evening, {name}. What shall we build?', 'shell.greet_evening_3': 'A calm evening for a good idea',
+    'shell.greet_evening_4': 'What shall we work on tonight, {name}?', 'shell.greet_evening_5': 'One more stone before the night, {name}?', 'shell.greet_evening_6': 'Welcome back, {name}',
+    'shell.greet_night_1': 'A quiet night — good for focus', 'shell.greet_night_2': 'Hello, {name}. The night is yours', 'shell.greet_night_3': 'Late hours, clear head, {name}',
+    'shell.greet_night_4': 'Night shift, {name}? Step by step', 'shell.greet_night_5': 'The world is quiet, {name}', 'shell.greet_night_6': 'Calm hours, {name} — take your time',
+    'shell.greet_weekend_1': 'Happy weekend, {name}', 'shell.greet_weekend_2': 'A weekend project, {name}?', 'shell.greet_weekend_3': 'No rush today, {name}',
+    'shell.greet_first': 'Welcome, {name}. Let’s start with the first stone'
   },
   ru: {
     'shell.menu': 'Меню', 'shell.chats': 'Чаты', 'shell.search': 'Поиск по чатам', 'shell.no_chats': 'Чатов пока нет', 'shell.no_chats_hint': 'Здесь будут храниться ваши разговоры.', 'shell.no_match_hint': 'Попробуйте другое слово.',
@@ -28,7 +39,16 @@ register({
     'shell.export': 'Экспорт в Markdown', 'shell.verify_banner': 'Подтвердите e-mail, чтобы можно было восстановить пароль.', 'shell.verify_action': 'Подтвердить',
     'shell.account': 'Аккаунт и настройки', 'shell.quota_line': '{model} · осталось {left} из {limit}', 'shell.quota_used_up': '{model} · лимит исчерпан',
     'shell.running': 'Работает…', 'shell.unread': 'Новый ответ', 'shell.has_project': 'Есть проект', 'shell.shared': 'Доступ по ссылке', 'shell.chat_options': 'Действия с чатом',
-    'shell.greet_morning': 'Доброе утро, {name}', 'shell.greet_afternoon': 'Добрый день, {name}', 'shell.greet_evening': 'Добрый вечер, {name}', 'shell.greet_night': 'Привет, {name}'
+    'shell.greet_morning_1': 'Доброе утро, {name}', 'shell.greet_morning_2': 'Новый день — новый камень, {name}', 'shell.greet_morning_3': 'Утро, {name}. Что строим?',
+    'shell.greet_morning_4': 'Свежее начало, {name}', 'shell.greet_morning_5': 'Заложим первый камень дня', 'shell.greet_morning_6': 'С добрым утром, {name}',
+    'shell.greet_afternoon_1': 'Добрый день, {name}', 'shell.greet_afternoon_2': 'Что строим сегодня, {name}?', 'shell.greet_afternoon_3': 'Шаг за шагом, {name}',
+    'shell.greet_afternoon_4': 'Привет, {name}. Что дальше?', 'shell.greet_afternoon_5': 'Продолжим стройку, {name}?', 'shell.greet_afternoon_6': 'Камень за камнем, {name}',
+    'shell.greet_evening_1': 'Добрый вечер, {name}', 'shell.greet_evening_2': 'Вечер, {name}. Что строим?', 'shell.greet_evening_3': 'Спокойный вечер для хорошей идеи',
+    'shell.greet_evening_4': 'Над чем поработаем этим вечером, {name}?', 'shell.greet_evening_5': 'Ещё один камень до ночи, {name}?', 'shell.greet_evening_6': 'С возвращением, {name}',
+    'shell.greet_night_1': 'Тихая ночь — удобно сосредоточиться', 'shell.greet_night_2': 'Ночь, {name}. Никуда не спешим', 'shell.greet_night_3': 'Поздний час, ясная голова, {name}',
+    'shell.greet_night_4': 'Ночная смена, {name}? Шаг за шагом', 'shell.greet_night_5': 'Мир затих, {name}', 'shell.greet_night_6': 'Тихие часы, {name} — без спешки',
+    'shell.greet_weekend_1': 'Хороших выходных, {name}', 'shell.greet_weekend_2': 'Проект на выходные, {name}?', 'shell.greet_weekend_3': 'Сегодня можно не спешить, {name}',
+    'shell.greet_first': 'Добро пожаловать, {name}. Начнём с первого камня'
   }
 });
 
@@ -101,7 +121,8 @@ export function mountShell(root) {
   const backdrop = h('div', { class: 'sb-backdrop', onclick: () => setSb(false, { persist: false }) });
   const topbar = h('header', { class: 'topbar' });
   const content = h('main', { class: 'shell-content' });
-  el.append(sidebar, backdrop, h('div', { class: 'shell-main' }, topbar, content));
+  const tabbar = createTabbar({ openChats: () => setSb(true, { persist: false }), openSettings: () => openSettings() });
+  el.append(sidebar, backdrop, h('div', { class: 'shell-main' }, topbar, content, tabbar.el));
   root.replaceChildren(el);
 
   const go = (path) => { navigate(path); if (mq.matches) setSb(false, { persist: false }); };
@@ -204,8 +225,13 @@ export function mountShell(root) {
     onLang(applyLang));
   listen(mq, 'change', () => setSb(mq.matches ? false : store.get('cairn.sidebar', true) !== false, { persist: false }));
   listen(document, 'keydown', (e) => {
-    if (e.key === 'Escape' && mq.matches && S.sidebarOpen && !document.querySelector('.menu-layer, .modal-backdrop')) setSb(false, { persist: false });
+    if (e.key === 'Escape' && !e.cairnBack && mq.matches && S.sidebarOpen && !document.querySelector('.menu-layer:not(.leaving), .modal-backdrop:not(.leaving)')) setSb(false, { persist: false });
   });
+  offs.push(onBack(() => {                                  // Android Back: the drawer (phones) goes before the screen behind it does
+    if (!mq.matches || !S.sidebarOpen) return false;
+    setSb(false, { persist: false });
+    return true;
+  }, 40));
   let swipe = null;                                         // edge swipe opens the drawer, a swipe back closes it (phones)
   listen(document, 'touchstart', (e) => { swipe = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, open: S.sidebarOpen } : null; }, { passive: true });
   listen(document, 'touchmove', (e) => {
@@ -231,7 +257,7 @@ export function mountShell(root) {
     toggleSidebar: toggleSb,
     focusSearch() { setSb(true, { persist: false }); requestAnimationFrame(() => searchInput.focus()); },
     destroy() {
-      listThrottled.cancel(); offs.forEach(f => f()); el.remove();
+      listThrottled.cancel(); offs.forEach(f => f()); tabbar.destroy(); el.remove();
       if (current?.content === content) current = null;
     }
   };

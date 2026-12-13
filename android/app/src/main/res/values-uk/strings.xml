@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cairn</string>
+    <string name="connecting">Підключення до сервера…</string>
+    <string name="error_title">Не вдається зв’язатися із сервером</string>
+    <string name="error_ssl">Не вдалося перевірити сертифікат безпеки сервера.</string>
+    <string name="retry">Повторити</string>
+    <string name="change_server">Змінити сервер</string>
+    <string name="setup_title">Підключення до сервера Cairn</string>
+    <string name="setup_text">Введіть адресу сервера, яку вам надали.</string>
+    <string name="setup_hint">https://cairn.example.com</string>
+    <string name="setup_connect">Підключитися</string>
+    <string name="setup_invalid">Введіть коректну адресу виду https://…</string>
+    <string name="saved">Файл збережено</string>
+    <string name="save_failed">Не вдалося зберегти файл</string>
+    <string name="download_unsupported">Це завантаження не можна зберегти із застосунку</string>
+    <string name="mic_denied">Доступ до мікрофона не дозволено</string>
+    <string name="notify_channel">Відповіді</string>
+    <string name="notify_channel_desc">Сповіщення, коли відповідь готова, а Cairn згорнуто</string>
+    <string name="notify_denied">Сповіщення для Cairn вимкнено. Увімкніть їх у налаштуваннях Android.</string>
+    <string name="ok">OK</string>
+    <string name="cancel">Скасувати</string>
+
+    <!-- екран помилки: одна причина, до трьох підказок і одна кнопка, яка може допомогти -->
+    <string name="diag_checking">Перевіряю з’єднання…</string>
+    <string name="diag_copy">Скопіювати подробиці</string>
+    <string name="diag_copied">Подробиці скопійовано</string>
+    <string name="fix_date">Відкрити дату й час</string>
+    <string name="fix_network">Увійти в мережу</string>
+    <string name="fix_webview">Оновити WebView</string>
+    <string name="fix_app_settings">Відкрити налаштування застосунку</string>
+    <string name="fix_store">Відкрити Google Play</string>
+    <string name="clock_title">Неправильні дата або час на телефоні</string>
+    <string name="clock_reason">Захищене з’єднання перевіряється за годинником. Якщо дата чи час неправильні, сертифікат сервера виглядає простроченим або ще недійсним.</string>
+    <string name="captive_title">Мережа просить увійти</string>
+    <string name="captive_reason">Ця мережа Wi-Fi (кав’ярня, готель, робота) вимагає входу, перш ніж пустить до сервера.</string>
+    <string name="userca_title">Заважає сертифікат, доданий на телефон</string>
+    <string name="userca_reason">З’єднання йде через сертифікат, який встановили на цей телефон (антивірус, фільтр на роботі або VPN-застосунок). Застосунки таким сертифікатам не довіряють.</string>
+    <string name="mitm_title">Сертифікат не підходить серверу</string>
+    <string name="mitm_reason">Сертифікат сервера не відповідає адресі або виданий не публічним центром сертифікації. Його міг підмінити хтось між вами та сервером (проксі, фільтр, загальнодоступний Wi-Fi).</string>
+    <string name="trust_title">Сертифікату сервера немає довіри</string>
+    <string name="webview_title">Вбудований браузер відхиляє сертифікат</string>
+    <string name="webview_reason">Android приймає сертифікат сервера, а Android System WebView — ні. Найімовірніше, WebView застарів.</string>
+    <string name="unreachable_reason">Сервер не відповідає: можливо, немає інтернету, збій DNS або сервер вимкнено.</string>
+    <string name="nowebview_title">Не знайдено Android System WebView</string>
+    <string name="nowebview_reason">Cairn показує сторінки через Android System WebView, але його вимкнено або не встановлено на цьому телефоні.</string>
+    <string name="hint_clock_auto">Увімкніть автоматичні дату, час і часовий пояс у налаштуваннях Android.</string>
+    <string name="hint_clock_expired">Якщо дата правильна, можливо, закінчився термін дії сертифіката сервера: повідомте власника сервера.</string>
+    <string name="hint_come_back">Потім поверніться до Cairn: застосунок спробує знову сам.</string>
+    <string name="hint_sign_in">Натисніть «Увійти в мережу» і завершіть вхід на сторінці, що відкриється.</string>
+    <string name="hint_stop_filter">Вимкніть перевірку HTTPS в антивірусі, VPN-застосунку або блокувальнику реклами.</string>
+    <string name="hint_other_network">Спробуйте іншу мережу, наприклад мобільний інтернет.</string>
+    <string name="hint_remove_user_ca">Або видаліть зайвий сертифікат: Налаштування → Безпека → Шифрування та облікові дані → Облікові дані користувача.</string>
+    <string name="hint_stop_vpn_proxy">Вимкніть VPN, проксі та фільтри трафіку й повторіть.</string>
+    <string name="hint_owner_cert">Власнику сервера: сертифікат має бути виданий саме на цю адресу публічним центром сертифікації.</string>
+    <string name="hint_old_android">Android 7.0 і старіші не знають деяких нових кореневих сертифікатів (наприклад, ISRG Root X1 від Let’s Encrypt). Якщо можна, оновіть Android.</string>
+    <string name="hint_owner_chain">Власнику сервера: перевірте, що сервер віддає весь ланцюжок сертифікатів, зокрема проміжні.</string>
+    <string name="hint_update_webview">Оновіть Android System WebView і Google Chrome у Google Play.</string>
+    <string name="hint_restart_app">Потім повністю закрийте Cairn і відкрийте знову.</string>
+    <string name="hint_check_internet">Перевірте, що працює Wi-Fi або мобільний інтернет, наприклад відкрийте будь-який сайт у браузері.</string>
+    <string name="hint_stop_vpn_dns">Вимкніть на хвилину VPN і «Приватний DNS» та повторіть.</string>
+    <string name="hint_server_down">Якщо інші сайти відкриваються, можливо, не працює сам сервер: повторіть пізніше або повідомте власника.</string>
+    <string name="hint_try_later">Повторіть за хвилину.</string>
+    <string name="hint_send_details">Якщо повторюється, скопіюйте подробиці та надішліть власнику сервера.</string>
+    <string name="hint_webview_missing">Увімкніть Android System WebView у налаштуваннях застосунків або встановіть його з Google Play.</string>
+</resources>

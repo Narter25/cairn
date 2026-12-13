@@ -20,4 +20,47 @@
     <string name="notify_denied">Уведомления для Cairn выключены. Включите их в настройках Android.</string>
     <string name="ok">OK</string>
     <string name="cancel">Отмена</string>
+
+    <!-- экран ошибки: одна причина, до трёх подсказок и одна кнопка, которая может помочь -->
+    <string name="diag_checking">Проверяю соединение…</string>
+    <string name="diag_copy">Скопировать детали</string>
+    <string name="diag_copied">Детали скопированы</string>
+    <string name="fix_date">Открыть дату и время</string>
+    <string name="fix_network">Войти в сеть</string>
+    <string name="fix_webview">Обновить WebView</string>
+    <string name="fix_app_settings">Открыть настройки приложения</string>
+    <string name="fix_store">Открыть Google Play</string>
+    <string name="clock_title">Неверные дата или время на телефоне</string>
+    <string name="clock_reason">Защищённое соединение проверяется по часам. Если дата или время неверны, сертификат сервера выглядит просроченным или ещё не действующим.</string>
+    <string name="captive_title">Сеть просит войти</string>
+    <string name="captive_reason">Эта сеть Wi-Fi (кафе, гостиница, работа) требует входа, прежде чем пустит к серверу.</string>
+    <string name="userca_title">Мешает сертификат, добавленный на телефон</string>
+    <string name="userca_reason">Соединение идёт через сертификат, который установили на этот телефон (антивирус, фильтр на работе или VPN-приложение). Приложения таким сертификатам не доверяют.</string>
+    <string name="mitm_title">Сертификат не подходит серверу</string>
+    <string name="mitm_reason">Сертификат сервера не соответствует адресу или выдан не публичным центром сертификации. Его мог подменить кто-то между вами и сервером (прокси, фильтр, общедоступный Wi-Fi).</string>
+    <string name="trust_title">Сертификату сервера нет доверия</string>
+    <string name="webview_title">Встроенный браузер отвергает сертификат</string>
+    <string name="webview_reason">Android принимает сертификат сервера, а Android System WebView — нет. Скорее всего, WebView устарел.</string>
+    <string name="unreachable_reason">Сервер не отвечает: возможно, нет интернета, сбой DNS или сервер выключен.</string>
+    <string name="nowebview_title">Не найден Android System WebView</string>
+    <string name="nowebview_reason">Cairn показывает страницы через Android System WebView, но он отключён или не установлен на этом телефоне.</string>
+    <string name="hint_clock_auto">Включите автоматические дату, время и часовой пояс в настройках Android.</string>
+    <string name="hint_clock_expired">Если дата верна, возможно, истёк сертификат сервера: сообщите владельцу сервера.</string>
+    <string name="hint_come_back">Потом вернитесь в Cairn: приложение попробует снова само.</string>
+    <string name="hint_sign_in">Нажмите «Войти в сеть» и завершите вход на открывшейся странице.</string>
+    <string name="hint_stop_filter">Отключите проверку HTTPS в антивирусе, VPN-приложении или блокировщике рекламы.</string>
+    <string name="hint_other_network">Попробуйте другую сеть, например мобильный интернет.</string>
+    <string name="hint_remove_user_ca">Или удалите лишний сертификат: Настройки → Безопасность → Шифрование и учётные данные → Учётные данные пользователя.</string>
+    <string name="hint_stop_vpn_proxy">Отключите VPN, прокси и фильтры трафика и повторите.</string>
+    <string name="hint_owner_cert">Владельцу сервера: сертификат должен быть выдан именно на этот адрес публичным центром сертификации.</string>
+    <string name="hint_old_android">Android 7.0 и старше не знает некоторых новых корневых сертификатов (например, ISRG Root X1 от Let’s Encrypt). Если можно, обновите Android.</string>
+    <string name="hint_owner_chain">Владельцу сервера: проверьте, что сервер отдаёт всю цепочку сертификатов, включая промежуточные.</string>
+    <string name="hint_update_webview">Обновите Android System WebView и Google Chrome в Google Play.</string>
+    <string name="hint_restart_app">Затем полностью закройте Cairn и откройте снова.</string>
+    <string name="hint_check_internet">Проверьте, что работает Wi-Fi или мобильный интернет, например откройте любой сайт в браузере.</string>
+    <string name="hint_stop_vpn_dns">Отключите на минуту VPN и «Частный DNS» и повторите.</string>
+    <string name="hint_server_down">Если другие сайты открываются, возможно, не работает сам сервер: повторите позже или сообщите владельцу.</string>
+    <string name="hint_try_later">Повторите через минуту.</string>
+    <string name="hint_send_details">Если повторяется, скопируйте детали и отправьте владельцу сервера.</string>
+    <string name="hint_webview_missing">Включите Android System WebView в настройках приложений или установите его из Google Play.</string>
 </resources>

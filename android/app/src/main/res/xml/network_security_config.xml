@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Network policy of the app: HTTPS only, and only the certificate authorities that ship with Android are trusted.
+     Certificates a person (or a filtering program) installed by hand are not trusted; when the server is reached through
+     one of them, the error screen says so instead of letting the page open.
+
+     A root that an old Android version does not have yet (for example ISRG Root X1 before Android 7.1.1) can be added by
+     putting its PEM file into res/raw and adding one more line next to the system one:
+         <certificates src="@raw/isrg_root_x1" />
+     Only do it when the server really needs it; docs/ANDROID.md explains how to check that and how to verify the file. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

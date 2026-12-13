@@ -7,5 +7,9 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
+        <!-- API 28+: draw into the camera cut-out on the short edges too (MainActivity hands the side heights to the page).
+             API 27+: dark navigation icons from the first frame. Older systems ignore both; MainActivity then follows the page's colour. -->
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

@@ -1,8 +1,8 @@
 // Chat view: message list, live replies over SSE (survives reloads and other tabs), message actions, editing,
 // the project panel next to the conversation and the composer.
-import { h, icon, iconButton, button, openModal, toast, copyText, autosize, rafThrottle, isTouch } from '../ui.js';
+import { h, icon, iconButton, button, openModal, toast, copyText, autosize, rafThrottle, isTouch, onBack } from '../ui.js';
 import { register, t, onLang, fmtDate, fmtClock, fmtDuration, errorText } from '../i18n.js';
-import { on, setting, setQuota, upsertChat, navigate, reportError, modelLabel, applyPayload, setBilling } from '../state.js';
+import { on, setting, setQuota, upsertChat, navigate, reportError, modelLabel, applyPayload, setBilling, takeProjectIntent } from '../state.js';
 import { api, openRun } from '../api.js';
 import { logo } from '../logo.js';
 import { MarkdownView, replyToCopyText } from '../markdown.js';
@@ -83,6 +83,7 @@ export async function startNewChat(p = {}) {
 export function mountChat(slot, chatId) {
   let chat = null; let messages = []; let run = null; let panel = null; let projectCount = 0;
   let sending = false; let destroyed = false; let stick = true; let loadSeq = 0; let smoothUntil = 0;
+  let wantPreview = takeProjectIntent(chatId);      // "Open" on the Artifacts screen: show the project preview as soon as the chat is loaded
   const views = new Map();               // message id → view
   const knownRuns = new Set();           // runs this view attached to (their account-stream events are not news)
   const offs = [];
@@ -309,6 +310,7 @@ export function mountChat(slot, chatId) {
       renderAll(); scrollToBottom(false);
       upsertChat(r.chat);
       setProject(r.project);
+      if (wantPreview) { wantPreview = false; if (projectCount) openPanel({ tab: 'preview' }); }
       if (r.run?.id) attachRun(r.run.id, [...messages].reverse().find(m => m.role === 'assistant')?.id);
       composer.setRunning(!!run); panel?.setRunning(!!run);
       composer.setDisabled(null);
@@ -329,6 +331,12 @@ export function mountChat(slot, chatId) {
     return panel;
   }
   function openPanel(opts = {}) { ensurePanel().open(opts); root.dataset.panel = 'open'; syncTopbar(); }
+  // Android Back closes the panel while it covers the chat (below 1100 px it is a sheet, see chat.css); beside the chat it is not a layer
+  offs.push(onBack(() => {
+    if (!panel?.isOpen() || matchMedia('(min-width: 1100px)').matches) return false;
+    panel.close();
+    return true;
+  }, 60));
   function togglePanel() {
     if (panel?.isOpen()) { panel.close(); root.dataset.panel = 'closed'; syncTopbar(); } else openPanel({});
   }

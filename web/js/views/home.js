@@ -1,15 +1,13 @@
 // Home: a small animated logo, a greeting and the composer. No prompt suggestions on purpose.
-import { h } from '../ui.js';
+import { h, store } from '../ui.js';
 import { t, onLang } from '../i18n.js';
 import { S, on } from '../state.js';
 import { logo } from '../logo.js';
+import { dayPart, pickGreeting, tidyGreeting } from '../greeting.js';
 import { createComposer } from './composer.js';
 import { startNewChat } from './chat.js';
 
-function dayPart(date = new Date()) {
-  const hr = date.getHours();
-  return hr >= 5 && hr < 12 ? 'morning' : hr < 18 ? 'afternoon' : hr < 23 ? 'evening' : 'night';
-}
+const GREET_KEY = 'cairn.greet';        // id of the greeting shown the last time, so the next showing is a different one
 
 /** "ada" → "Ada"; a name that already uses capitals (iPhone_fan, McFly) is shown exactly as typed. */
 function niceName(name = '') {
@@ -20,7 +18,23 @@ function niceName(name = '') {
 
 export function mountHome(slot) {
   const greet = h('h1', { class: 'home-greet' });
-  const paint = () => { greet.textContent = t(`shell.greet_${dayPart()}`, { name: niceName(S.user?.username) }); };
+  // The variant is chosen once per showing and kept until the part of the day changes (the 30 s tick must not make the text flicker).
+  // A language switch or a changed name only paints the same variant again. The line for a first visit needs the chat list, so
+  // the first paint waits for it (but not for longer than a moment: a failed request must not leave the heading empty).
+  let shown = null;
+  let waiting = !S.chatsLoaded;
+  const paint = () => {
+    if (waiting) return;
+    const now = new Date();
+    if (!shown || shown.part !== dayPart(now)) {
+      shown = pickGreeting({ date: now, firstVisit: S.chatsLoaded && S.chats.length === 0, last: store.get(GREET_KEY, null) });
+      store.set(GREET_KEY, shown.id);
+    }
+    const text = tidyGreeting(t(shown.key, { name: niceName(S.user?.username) }));
+    if (greet.textContent !== text) greet.textContent = text;
+  };
+  const stopWaiting = () => { if (waiting) { waiting = false; paint(); } };
+  const giveUp = setTimeout(stopWaiting, 1500);
   const composer = createComposer({
     chatId: null, getChat: () => null, onSend: (payload) => startNewChat(payload), onStop() {}, isRunning: () => false, autofocus: true
   });
@@ -30,8 +44,8 @@ export function mountHome(slot) {
   slot.replaceChildren(root);
   paint();
   const offs = [
-    on('tick', paint), onLang(paint), on('user', paint),
+    on('tick', paint), onLang(paint), on('user', paint), on('chats', () => { if (S.chatsLoaded) stopWaiting(); }),
     on('composer:fill', ({ text, chatId } = {}) => { if (chatId) return; composer.setText(text ?? ''); composer.focus(); })
   ];
-  return { destroy() { offs.forEach(f => f()); composer.destroy(); root.remove(); } };
+  return { destroy() { clearTimeout(giveUp); offs.forEach(f => f()); composer.destroy(); root.remove(); } };
 }

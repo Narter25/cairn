@@ -61,9 +61,9 @@
 }
 .shell[data-sb="open"] .sidebar { transform: none; visibility: visible; transition-delay: 0s; }
 .shell-main { flex: 1; min-width: 0; height: var(--vvh, 100dvh); display: flex; flex-direction: column; }
-.shell-content { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; }
+.shell-content { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; padding: 0 var(--safe-r) 0 var(--safe-l); }   /* keeps the page clear of a side navigation bar or a camera cut-out in landscape */
 .sb-backdrop { display: none; }
-@media (min-width: 761px) { .shell[data-sb="open"] .shell-main { margin-left: var(--sb-w); } .shell[data-sb="open"] .tb-menu { display: none; } }
+@media (min-width: 761px) { .shell[data-sb="open"] .shell-main { margin-left: var(--sb-w); } .shell[data-sb="open"] .tb-menu { display: none; } .shell[data-sb="open"] .shell-content { padding-left: 0; } }   /* the docked sidebar already stays clear of the left edge */
 @media (max-width: 760px) {
   .sidebar { width: min(86vw, 330px); box-shadow: var(--shadow-3); }
   .sb-backdrop { display: block; position: fixed; inset: 0; z-index: 35; background: var(--overlay); opacity: 0; pointer-events: none; transition: opacity var(--dur-3) var(--ease); }
@@ -81,6 +81,8 @@
 .sb-group h3 { margin: 0; padding: 6px 10px 4px; font-size: 12px; font-weight: 640; letter-spacing: .02em; color: var(--muted); }
 .sb-row { position: relative; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 4px 0 12px; border-radius: var(--r-s); font-size: 14.5px; color: var(--text-2); content-visibility: auto; contain-intrinsic-size: auto 40px; }
 .sb-row:hover { background: var(--surface-2); text-decoration: none; }
+.sb-row { transition: transform var(--dur-1) var(--ease), background var(--dur-1) var(--ease); }
+.sb-row:active { transform: scale(.985); }
 .sb-row.active { background: var(--surface-3); color: var(--text); font-weight: 560; }
 .sb-row.active::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: var(--accent); }
 .sb-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -112,7 +114,7 @@
 /* ── home ── */
 .home { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; padding: 0 16px 7vh; overflow-y: auto; }
 .home-hero { display: grid; justify-items: center; gap: 14px; text-align: center; animation: rise .5s var(--ease); }
-.home-greet { margin: 0; font: 500 clamp(28px, 4.8vw, 40px)/1.2 var(--serif); letter-spacing: -.018em; }
+.home-greet { margin: 0; min-height: 1.2em; font: 500 clamp(28px, 4.8vw, 40px)/1.2 var(--serif); letter-spacing: -.018em; }   /* keeps its height while the first paint waits for the chat list */
 .home-composer { width: min(100%, 760px); }
 @media (max-width: 760px) {
   .home { justify-content: flex-end; gap: 0; padding: 0 12px calc(12px + var(--safe-b)); }

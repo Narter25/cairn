@@ -6,8 +6,11 @@ plugins {
 def prop = { String name, String fallback -> (project.findProperty(name) ?: fallback).toString() }
 def serverUrl = prop('cairnServerUrl', '')          // public address of the Cairn server; empty = the app asks for it on first start
 def serverUrlLiteral = '"' + serverUrl.replace('\\', '\\\\').replace('"', '\\"') + '"'   // as a Java string literal
-def appVersionName = prop('cairnVersionName', '1.1.0')
-def appVersionCode = prop('cairnVersionCode', '10100').toInteger()
+def appVersionName = prop('cairnVersionName', '1.1.1')
+def appVersionCode = prop('cairnVersionCode', '10101').toInteger()
+// The moment of the build. The error screen treats a phone clock that shows an earlier time as wrong (an old date is the most common
+// reason for a certificate error). Pass -PcairnBuildTimeMs=<epoch milliseconds> to make the build repeatable.
+def buildTimeMs = prop('cairnBuildTimeMs', String.valueOf(System.currentTimeMillis())).toLong()
 
 // Release signing comes from the environment (GitHub Actions secrets). Without it the build is signed with the throw-away debug key:
 // fine for trying the app on your own phone, but such a build cannot be updated by a later, properly signed one.
@@ -24,6 +27,7 @@ android {
         versionCode appVersionCode
         versionName appVersionName
         buildConfigField 'String', 'SERVER_URL', serverUrlLiteral
+        buildConfigField 'long', 'BUILD_TIME_MS', String.valueOf(buildTimeMs) + 'L'
     }
 
     buildFeatures {

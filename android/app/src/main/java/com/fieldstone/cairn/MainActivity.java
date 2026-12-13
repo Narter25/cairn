@@ -9,26 +9,44 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.net.http.SslCertificate;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.DisplayCutout;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
@@ -51,14 +69,23 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.GeneralSecurityException;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.json.JSONObject;
 
@@ -83,33 +110,76 @@ public class MainActivity extends Activity {
     private static final String PREF_SERVER = "server_url";
     private static final String PREF_ASKED_NOTIFY = "asked_notify";
     private static final String PREF_DENIED_NOTIFY = "denied_notify";
+    private static final String PREF_THEME = "page_theme";    // "light" or "dark": the last colour the page reported
     private static final String CHANNEL_REPLIES = "replies";
     private static final int NOTIFY_ID = 1;
+    // the page background of the web app (css/base.css), for the frame around the page before and between its own paints
+    private static final int BG_LIGHT = 0xFFF5F6F8;
+    private static final int BG_DARK = 0xFF0E1013;
+    // API 24-25 cannot draw dark navigation icons: on a light page the bar gets this translucent dark veil so the white ones stay visible
+    private static final int NAV_SCRIM = 0x80000000;
+    // the gold of the launcher icon and of the web app's accent: the main button of the error screen
+    private static final int ACCENT = 0xFFEAA826;
+    private static final String WEBVIEW_PACKAGE = "com.google.android.webview";
+    private static final int RETRY_GAP_MS = 3000;           // automatic retries keep at least this far apart
+    private static final int AUTO_RETRY_DELAY_MS = 1500;    // a change of network is given a moment to settle
+    private static final int BACK_ANSWER_MS = 1000;        // how long Back waits for the page to say whether it closed a layer
 
     private static final int MODE_PROGRESS = 0;
     private static final int MODE_ERROR = 1;
     private static final int MODE_SETUP = 2;
+    private static final int MODE_NO_WEBVIEW = 3;
 
     private SharedPreferences prefs;
     private FrameLayout root;
     private WebView web;
 
-    // the panel above the page: progress, error with "try again", or the first-start address form
+    // the panel above the page: progress, the error screen (cause, advice, buttons), or the first-start address form
     private LinearLayout panel;
     private ProgressBar spinner;
     private TextView title;
     private TextView text;
+    private TextView hints;
+    private TextView checking;
     private EditText input;
     private Button primary;
     private Button secondary;
+    private Button fix;                                 // the one button that may help: date settings, network sign-in, WebView update
+    private Button fix2;
+    private Button copy;
     private int mode = MODE_PROGRESS;
+    private boolean lightFrame;                         // the panel's colours follow the page's theme, not the phone's
 
     private String serverUrl = "";
     private String serverHost = "";
     private boolean pageFailed;
     private boolean foreground;
+
+    // what is known about a failure, and the automatic retry while the error screen is up
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private int attempt;                                // bumped by every connect(): what an older attempt finds out is dropped
+    private boolean sslDiagnosed;                       // this attempt's error screen came from the certificate callback, the most precise source
+    private long lastConnectMs;                         // SystemClock.elapsedRealtime() of the last connect()
+    private String mainUrl = "";                        // the main document being loaded, to tell it from subresources and frames
+    private SslDiagnosis.Facts failure;
+    private SslDiagnosis.Plan plan;
+    private SslDiagnosis.Action fixAction = SslDiagnosis.Action.NONE;
+    private final List<String> otherSsl = new ArrayList<>();     // certificate errors of other resources: only for the details
+    private ConnectivityManager.NetworkCallback netCallback;
+    private volatile boolean netBaseline;               // the first callbacks after registering describe the network already there
+    private volatile boolean capsBaseline;
+    private volatile boolean netValidated;
+    private final Runnable autoRetry = new Runnable() {
+        @Override
+        public void run() {
+            retryAutomatically();
+        }
+    };
     private int insetTop;                               // px, the status bar (and a camera cut-out)
     private int insetBottom;                            // px, the navigation bar; 0 while the keyboard is up
+    private int insetLeft;                              // px, a side navigation bar (landscape) or a camera cut-out
+    private int insetRight;
+    private int frameColor;                             // the colour behind and around the page
 
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingMic;
@@ -122,13 +192,26 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        // The page's last reported colour decides the first frame, so a theme that differs from the phone's does not flash;
+        // until the page has reported one, the phone's own light/dark theme applies as before.
+        String savedTheme = prefs.getString(PREF_THEME, "");
+        boolean haveSaved = savedTheme.equals("light") || savedTheme.equals("dark");
+        boolean light = haveSaved ? savedTheme.equals("light") : !isNight();
+        frameColor = haveSaved ? (light ? BG_LIGHT : BG_DARK) : getColor(R.color.app_bg);
         root = new FrameLayout(this);
-        root.setBackgroundColor(getColor(R.color.app_bg));
+        root.setBackgroundColor(frameColor);
         setContentView(root);
+        lightFrame = light;
         buildPanel();
-        buildWebView();
-        setupSystemBars();
+        boolean haveWebView = buildWebView();
+        setupSystemBars(light);
+        if (haveSaved) getWindow().setBackgroundDrawable(new ColorDrawable(frameColor));
         createNotificationChannel();
+        if (haveWebView) start(); else showNoWebView();
+    }
+
+    /** Opens the server the app was built for (or the one the person typed), or asks for an address. */
+    private void start() {
         String url = normalize(canChangeServer() ? prefs.getString(PREF_SERVER, "") : BuildConfig.SERVER_URL);
         if (url == null) showSetup(); else connect(url);
     }
@@ -156,7 +239,19 @@ public class MainActivity extends Activity {
     private void connect(String url) {
         serverUrl = url;
         serverHost = Uri.parse(url).getHost();
+        mainUrl = url + "/";
         pageFailed = false;
+        sslDiagnosed = false;
+        attempt++;
+        lastConnectMs = SystemClock.elapsedRealtime();
+        otherSsl.clear();
+        failure = null;
+        plan = null;
+        unwatchNetwork();
+        if (web == null) {
+            showNoWebView();
+            return;
+        }
         showProgress();
         web.loadUrl(url + "/");
     }
@@ -174,9 +269,8 @@ public class MainActivity extends Activity {
     private void buildPanel() {
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setGravity(Gravity.CENTER);
         panel.setPadding(dp(32), dp(32), dp(32), dp(32));
-        panel.setBackgroundColor(getColor(R.color.app_bg));
+        panel.setBackgroundColor(frameColor);
         panel.setClickable(true);                       // swallow touches so the page below cannot be used while the panel is up
 
         spinner = new ProgressBar(this);
@@ -185,7 +279,18 @@ public class MainActivity extends Activity {
         title.setGravity(Gravity.CENTER);
         text = new TextView(this);
         text.setGravity(Gravity.CENTER);
+        text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         text.setPadding(0, dp(8), 0, dp(16));
+        text.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);    // a cause found a moment later is read out too
+        hints = new TextView(this);
+        hints.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        hints.setLineSpacing(dp(2), 1f);
+        hints.setPadding(0, 0, 0, dp(20));
+        checking = new TextView(this);
+        checking.setGravity(Gravity.CENTER);
+        checking.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        checking.setPadding(0, 0, 0, dp(16));
+        checking.setText(R.string.diag_checking);
 
         input = new EditText(this);
         input.setSingleLine(true);
@@ -201,15 +306,92 @@ public class MainActivity extends Activity {
         primary.setOnClickListener(v -> onPrimary());
         secondary = new Button(this);
         secondary.setOnClickListener(v -> onSecondary());
+        fix = new Button(this);
+        fix.setOnClickListener(v -> onFix());
+        fix2 = new Button(this);
+        fix2.setOnClickListener(v -> openWebViewStore());
+        copy = new Button(this);
+        copy.setText(R.string.diag_copy);
+        copy.setOnClickListener(v -> copyDetails());
 
-        LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        panel.addView(spinner);
-        panel.addView(title);
-        panel.addView(text);
-        panel.addView(input, wide);
-        panel.addView(primary, wide);
-        panel.addView(secondary, wide);
+        // a scroll view keeps every button reachable on a small screen or in landscape
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.addView(spinner);
+        box.addView(title);
+        box.addView(text);
+        box.addView(hints, wide(0));
+        box.addView(checking, wide(0));
+        box.addView(input, wide(0));
+        box.addView(fix, wide(10));
+        box.addView(primary, wide(10));
+        box.addView(copy, wide(10));
+        box.addView(fix2, wide(10));
+        box.addView(secondary, wide(10));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(box, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        panel.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(panel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        stylePanel();
+    }
+
+    private LinearLayout.LayoutParams wide(int topDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(topDp);
+        return lp;
+    }
+
+    /** Text and buttons take the page's theme (light or dark, whatever the phone's own theme is) and the app's gold. */
+    private void stylePanel() {
+        int ink = lightFrame ? 0xFF14161A : 0xFFECEEF1;
+        int soft = lightFrame ? 0xFF4A4F57 : 0xFFB4BAC4;
+        title.setTextColor(ink);
+        text.setTextColor(soft);
+        hints.setTextColor(ink);
+        checking.setTextColor(soft);
+        input.setTextColor(ink);
+        input.setHintTextColor(soft);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
+        for (Button b : new Button[] { primary, secondary, fix, fix2, copy }) styleButton(b, Boolean.TRUE.equals(b.getTag()));
+    }
+
+    /** A large button (56 dp), filled with the gold or outlined; pressed and keyboard-focused states are visible, not only coloured. */
+    private void styleButton(Button b, boolean filled) {
+        b.setTag(Boolean.valueOf(filled));
+        int ink = lightFrame ? 0xFF14161A : 0xFFECEEF1;
+        int outline = lightFrame ? 0x40000000 : 0x59FFFFFF;
+        int fill = filled ? ACCENT : Color.TRANSPARENT;
+        b.setAllCaps(false);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        b.setMinHeight(dp(56));
+        b.setMinimumHeight(dp(56));
+        b.setTextColor(filled ? 0xFF1B1405 : ink);
+        b.setStateListAnimator(null);
+        b.setElevation(0f);
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] { android.R.attr.state_focused }, roundRect(fill, ink, dp(3)));
+        states.addState(new int[0], roundRect(fill, filled ? ACCENT : outline, dp(1)));
+        int ripple = filled ? 0x33000000 : (lightFrame ? 0x1F000000 : 0x33FFFFFF);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), states, roundRect(Color.BLACK, Color.BLACK, 0)));
+    }
+
+    private GradientDrawable roundRect(int fill, int stroke, int strokePx) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        d.setCornerRadius(dp(14));
+        d.setStroke(strokePx, stroke);
+        return d;
+    }
+
+    /** The progress and address screens show none of the error screen's extras. */
+    private void hideDiagnosis() {
+        hints.setVisibility(View.GONE);
+        checking.setVisibility(View.GONE);
+        fix.setVisibility(View.GONE);
+        fix2.setVisibility(View.GONE);
+        copy.setVisibility(View.GONE);
     }
 
     private void showProgress() {
@@ -221,20 +403,7 @@ public class MainActivity extends Activity {
         input.setVisibility(View.GONE);
         primary.setVisibility(View.GONE);
         secondary.setVisibility(View.GONE);
-    }
-
-    private void showError(String detail) {
-        mode = MODE_ERROR;
-        panel.setVisibility(View.VISIBLE);
-        spinner.setVisibility(View.GONE);
-        title.setVisibility(View.VISIBLE);
-        title.setText(R.string.error_title);
-        text.setText(detail == null ? "" : detail);
-        input.setVisibility(View.GONE);
-        primary.setVisibility(View.VISIBLE);
-        primary.setText(R.string.retry);
-        secondary.setVisibility(canChangeServer() ? View.VISIBLE : View.GONE);
-        secondary.setText(R.string.change_server);
+        hideDiagnosis();
     }
 
     private void showSetup() {
@@ -248,7 +417,9 @@ public class MainActivity extends Activity {
         input.setText(prefs.getString(PREF_SERVER, ""));
         primary.setVisibility(View.VISIBLE);
         primary.setText(R.string.setup_connect);
+        styleButton(primary, true);
         secondary.setVisibility(View.GONE);
+        hideDiagnosis();
     }
 
     private void onPrimary() {
@@ -262,6 +433,8 @@ public class MainActivity extends Activity {
             connect(url);
         } else if (mode == MODE_ERROR) {
             connect(serverUrl);
+        } else if (mode == MODE_NO_WEBVIEW) {
+            retryWebView();
         }
     }
 
@@ -269,12 +442,402 @@ public class MainActivity extends Activity {
         if (mode == MODE_ERROR && canChangeServer()) showSetup();
     }
 
+    // ───────────────────────────── when the page does not open ─────────────────────────────
+
+    /**
+     * The error screen names one most likely cause, gives up to three lines of advice and the one button that may help, and a
+     * "Copy details" button. It is shown at once from what is known, and refined when the background check (DNS, TCP, HTTPS) finishes.
+     * Nothing is ever skipped or accepted here: a certificate problem always ends the load (see Client.onReceivedSslError).
+     */
+    private SslDiagnosis.Facts newFailure() {
+        SslDiagnosis.Facts f = new SslDiagnosis.Facts();
+        f.host = serverHost;
+        f.nowMs = System.currentTimeMillis();
+        f.buildTimeMs = BuildConfig.BUILD_TIME_MS;
+        f.legacyRoots = Build.VERSION.SDK_INT < 25;          // Android 7.0 and older lack some newer root certificates
+        f.captive = NetInfo.read(this).captive;
+        f.otherErrors.addAll(otherSsl);
+        return f;
+    }
+
+    private void diagnose(final SslDiagnosis.Facts f) {
+        failure = f;
+        showFailure(true);
+        final int id = attempt;
+        final String url = serverUrl;
+        final String agent = "CairnApp/" + BuildConfig.VERSION_NAME + " (connection check)";
+        new Thread(() -> {
+            final SslDiagnosis.Probe probe = NetProbe.run(url, agent);
+            runOnUiThread(() -> {
+                if (isDestroyed() || id != attempt || failure != f || mode != MODE_ERROR) return;     // the person has already tried again
+                f.probe = probe;
+                showFailure(false);
+            });
+        }, "cairn-probe").start();
+    }
+
+    private void showFailure(boolean probing) {
+        plan = SslDiagnosis.plan(failure);
+        mode = MODE_ERROR;
+        panel.setVisibility(View.VISIBLE);
+        spinner.setVisibility(View.GONE);
+        title.setVisibility(View.VISIBLE);
+        title.setText(titleOf(plan.cause));
+        text.setText(reasonOf(plan.cause, failure));
+        StringBuilder lines = new StringBuilder();
+        for (SslDiagnosis.Hint h : plan.hints) lines.append(lines.length() > 0 ? "\n" : "").append("• ").append(getString(hintOf(h)));
+        hints.setText(lines);
+        hints.setVisibility(View.VISIBLE);
+        checking.setVisibility(probing ? View.VISIBLE : View.GONE);
+        input.setVisibility(View.GONE);
+        fixAction = plan.action;
+        fix.setVisibility(plan.action == SslDiagnosis.Action.NONE ? View.GONE : View.VISIBLE);
+        fix.setText(fixLabelOf(plan.action));
+        styleButton(fix, true);
+        fix2.setVisibility(View.GONE);
+        primary.setVisibility(View.VISIBLE);
+        primary.setText(R.string.retry);
+        styleButton(primary, plan.action == SslDiagnosis.Action.NONE);      // the button that may help comes first
+        copy.setVisibility(View.VISIBLE);
+        styleButton(copy, false);
+        secondary.setVisibility(canChangeServer() ? View.VISIBLE : View.GONE);
+        secondary.setText(R.string.change_server);
+        styleButton(secondary, false);
+        watchNetwork();
+    }
+
+    private int titleOf(SslDiagnosis.Cause cause) {
+        switch (cause) {
+            case CLOCK: return R.string.clock_title;
+            case USER_CA: return R.string.userca_title;
+            case MITM: return R.string.mitm_title;
+            case TRUST: return R.string.trust_title;
+            case CAPTIVE: return R.string.captive_title;
+            case WEBVIEW: return R.string.webview_title;
+            case UNREACHABLE:
+            case OTHER:
+            default: return R.string.error_title;
+        }
+    }
+
+    private String reasonOf(SslDiagnosis.Cause cause, SslDiagnosis.Facts f) {
+        switch (cause) {
+            case CLOCK: return getString(R.string.clock_reason);
+            case USER_CA: return getString(R.string.userca_reason);
+            case MITM: return getString(R.string.mitm_reason);
+            case TRUST: return getString(R.string.error_ssl);
+            case CAPTIVE: return getString(R.string.captive_reason);
+            case WEBVIEW: return getString(R.string.webview_reason);
+            case UNREACHABLE: return getString(R.string.unreachable_reason);
+            case OTHER:
+            default: return f.description.isEmpty() ? getString(R.string.error_title) : f.description;
+        }
+    }
+
+    private int hintOf(SslDiagnosis.Hint hint) {
+        switch (hint) {
+            case CLOCK_AUTO: return R.string.hint_clock_auto;
+            case CLOCK_EXPIRED: return R.string.hint_clock_expired;
+            case COME_BACK: return R.string.hint_come_back;
+            case SIGN_IN: return R.string.hint_sign_in;
+            case STOP_FILTER: return R.string.hint_stop_filter;
+            case OTHER_NETWORK: return R.string.hint_other_network;
+            case REMOVE_USER_CA: return R.string.hint_remove_user_ca;
+            case STOP_VPN_PROXY: return R.string.hint_stop_vpn_proxy;
+            case OWNER_CERT: return R.string.hint_owner_cert;
+            case OLD_ANDROID: return R.string.hint_old_android;
+            case OWNER_CHAIN: return R.string.hint_owner_chain;
+            case UPDATE_WEBVIEW: return R.string.hint_update_webview;
+            case RESTART_APP: return R.string.hint_restart_app;
+            case CHECK_INTERNET: return R.string.hint_check_internet;
+            case STOP_VPN_DNS: return R.string.hint_stop_vpn_dns;
+            case SERVER_DOWN: return R.string.hint_server_down;
+            case TRY_LATER: return R.string.hint_try_later;
+            case SEND_DETAILS:
+            default: return R.string.hint_send_details;
+        }
+    }
+
+    private int fixLabelOf(SslDiagnosis.Action action) {
+        switch (action) {
+            case DATE_SETTINGS: return R.string.fix_date;
+            case NETWORK_SIGN_IN: return R.string.fix_network;
+            case UPDATE_WEBVIEW:
+            default: return R.string.fix_webview;
+        }
+    }
+
+    private void onFix() {
+        if (mode == MODE_NO_WEBVIEW) {
+            openWebViewSettings();
+            return;
+        }
+        switch (fixAction) {
+            case DATE_SETTINGS:
+                startSafely(new Intent(Settings.ACTION_DATE_SETTINGS));
+                break;
+            case NETWORK_SIGN_IN:
+                openNetworkSignIn();
+                break;
+            case UPDATE_WEBVIEW:
+                openWebViewStore();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void startSafely(Intent intent) {
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException ignored) {
+            // nothing on this phone can open it
+        }
+    }
+
+    /** The system's own sign-in page for the network; without one, any plain http page makes the network show its sign-in. */
+    private void openNetworkSignIn() {
+        Intent portal = new Intent(ConnectivityManager.ACTION_CAPTIVE_PORTAL_SIGN_IN);
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        Network network = cm == null ? null : cm.getActiveNetwork();
+        if (network != null) portal.putExtra(ConnectivityManager.EXTRA_NETWORK, network);
+        try {
+            startActivity(portal);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            startSafely(new Intent(Intent.ACTION_VIEW, Uri.parse("http://neverssl.com")));
+        }
+    }
+
+    /** Only the person can pass this on: it goes to the clipboard and nowhere else. */
+    private void copyDetails() {
+        if (failure == null || plan == null) return;
+        String report = DiagnosticReport.build(plan.cause, getString(titleOf(plan.cause)), reportEnv(), failure);
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard == null) return;
+        clipboard.setPrimaryClip(ClipData.newPlainText("Cairn", report));
+        if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, R.string.diag_copied, Toast.LENGTH_SHORT).show();   // 13+ shows its own confirmation
+    }
+
+    private DiagnosticReport.Env reportEnv() {
+        DiagnosticReport.Env env = new DiagnosticReport.Env();
+        env.app = "Cairn " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + "), built " + DiagnosticReport.day(BuildConfig.BUILD_TIME_MS);
+        env.android = Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + "), " + Build.MANUFACTURER + " " + Build.MODEL;
+        env.webView = webViewVersion();
+        env.network = NetInfo.read(this).text;
+        return env;
+    }
+
+    /** The WebView's package and version where the system tells (Android 8+), else the Chrome version in the user agent. */
+    private String webViewVersion() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            PackageInfo info = WebView.getCurrentWebViewPackage();
+            if (info != null) return info.versionName + " (" + info.packageName + ")";
+        }
+        if (web == null) return "not available";
+        Matcher m = Pattern.compile("Chrome/([0-9.]+)").matcher(web.getSettings().getUserAgentString());
+        return m.find() ? m.group(1) : "unknown";
+    }
+
+    // ── which resource failed: only the main document may replace the page with the error screen ──
+
+    /** The main page of our server. A script, a font or a frame (ours or somebody else's) never takes the page away. */
+    private boolean isMainDocument(String errorUrl) {
+        Uri failed = Uri.parse(errorUrl == null ? "" : errorUrl);
+        if (!isOurs(failed)) return false;
+        boolean waitingForThePage = mode == MODE_PROGRESS && panel.getVisibility() == View.VISIBLE;
+        return waitingForThePage || samePage(failed, Uri.parse(mainUrl));
+    }
+
+    private static boolean samePage(Uri a, Uri b) {
+        if (a.getHost() == null || b.getHost() == null || !a.getHost().equalsIgnoreCase(b.getHost())) return false;
+        int portA = a.getPort() > 0 ? a.getPort() : 443;
+        int portB = b.getPort() > 0 ? b.getPort() : 443;
+        String pathA = a.getPath() == null ? "" : a.getPath().replaceAll("/+$", "");
+        String pathB = b.getPath() == null ? "" : b.getPath().replaceAll("/+$", "");
+        return portA == portB && pathA.equals(pathB);
+    }
+
+    /** Remembered for "Copy details" only (host and code, no address paths); at most five. */
+    private void noteOtherSslError(SslError error) {
+        String host = Uri.parse(error.getUrl() == null ? "" : error.getUrl()).getHost();
+        String entry = (host == null ? "?" : host) + " (" + codeOf(error.getPrimaryError()).label + ")";
+        if (!otherSsl.contains(entry) && otherSsl.size() < 5) otherSsl.add(entry);
+        if (failure != null && !failure.otherErrors.contains(entry) && failure.otherErrors.size() < 5) failure.otherErrors.add(entry);
+    }
+
+    private static SslDiagnosis.Code codeOf(int primary) {
+        switch (primary) {
+            case SslError.SSL_NOTYETVALID: return SslDiagnosis.Code.NOT_YET_VALID;
+            case SslError.SSL_EXPIRED: return SslDiagnosis.Code.EXPIRED;
+            case SslError.SSL_IDMISMATCH: return SslDiagnosis.Code.ID_MISMATCH;
+            case SslError.SSL_UNTRUSTED: return SslDiagnosis.Code.UNTRUSTED;
+            case SslError.SSL_DATE_INVALID: return SslDiagnosis.Code.DATE_INVALID;
+            default: return SslDiagnosis.Code.INVALID;
+        }
+    }
+
+    /** The certificate the web view complained about, reduced to names, dates and the signature algorithm (the last two when it can be read). */
+    private static SslDiagnosis.Cert certOf(SslCertificate c) {
+        if (c == null) return null;
+        String subject = c.getIssuedTo() == null || c.getIssuedTo().getCName() == null ? "" : c.getIssuedTo().getCName();
+        String issuer = c.getIssuedBy() == null || c.getIssuedBy().getCName() == null ? "" : c.getIssuedBy().getCName();
+        X509Certificate x509 = x509Of(c);
+        if (x509 == null) {
+            return new SslDiagnosis.Cert(SslDiagnosis.clip(subject, 80), SslDiagnosis.clip(issuer, 80), 0, 0, "", !subject.isEmpty() && subject.equals(issuer));
+        }
+        boolean selfSigned = x509.getSubjectX500Principal().equals(x509.getIssuerX500Principal());
+        return new SslDiagnosis.Cert(SslDiagnosis.clip(subject, 80), SslDiagnosis.clip(issuer, 80),
+                x509.getNotBefore().getTime(), x509.getNotAfter().getTime(), x509.getSigAlgName(), selfSigned);
+    }
+
+    /**
+     * The full certificate behind an SslCertificate: a getter on Android 10+; before that the saved-state bundle carries its encoded
+     * bytes (the dates have no getter that old). Null when it cannot be read: the names alone are still reported.
+     */
+    private static X509Certificate x509Of(SslCertificate c) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) return c.getX509Certificate();
+            Bundle saved = SslCertificate.saveState(c);
+            byte[] der = saved == null ? null : saved.getByteArray("x509-certificate");
+            if (der == null) return null;
+            return (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(der));
+        } catch (GeneralSecurityException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    // ── trying again by itself while the error screen is up ──
+
+    /**
+     * While the error screen is shown, a network that appears or starts to work (Wi-Fi sign-in done, airplane mode off) and a return
+     * from the settings both make the app try again. The first callbacks after registering only describe the network that is
+     * already there, so they are not news. The callback is taken off when a new attempt starts and in onDestroy.
+     */
+    private void watchNetwork() {
+        if (netCallback != null) return;
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        if (cm == null) return;
+        boolean hadNetwork = cm.getActiveNetwork() != null;
+        netBaseline = !hadNetwork;
+        capsBaseline = !hadNetwork;
+        netValidated = false;
+        netCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                if (!netBaseline) {
+                    netBaseline = true;
+                    return;
+                }
+                ui.post(() -> scheduleRetry());
+            }
+
+            @Override
+            public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                boolean validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                boolean news = capsBaseline && validated && !netValidated;
+                capsBaseline = true;
+                netValidated = validated;
+                if (news) ui.post(() -> scheduleRetry());
+            }
+        };
+        try {
+            cm.registerDefaultNetworkCallback(netCallback);
+        } catch (RuntimeException e) {
+            netCallback = null;
+        }
+    }
+
+    private void unwatchNetwork() {
+        ui.removeCallbacks(autoRetry);
+        ConnectivityManager.NetworkCallback callback = netCallback;
+        if (callback == null) return;
+        netCallback = null;
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        try {
+            if (cm != null) cm.unregisterNetworkCallback(callback);
+        } catch (RuntimeException ignored) {
+            // it was not registered
+        }
+    }
+
+    private void scheduleRetry() {
+        ui.removeCallbacks(autoRetry);
+        ui.postDelayed(autoRetry, AUTO_RETRY_DELAY_MS);
+    }
+
+    private void retryAutomatically() {
+        if (mode != MODE_ERROR || web == null || serverUrl.isEmpty() || !foreground) return;
+        if (SystemClock.elapsedRealtime() - lastConnectMs < RETRY_GAP_MS) return;
+        connect(serverUrl);
+    }
+
+    // ── no web view on this phone ──
+
+    private void showNoWebView() {
+        mode = MODE_NO_WEBVIEW;
+        unwatchNetwork();
+        panel.setVisibility(View.VISIBLE);
+        spinner.setVisibility(View.GONE);
+        title.setVisibility(View.VISIBLE);
+        title.setText(R.string.nowebview_title);
+        text.setText(R.string.nowebview_reason);
+        hints.setText("• " + getString(R.string.hint_webview_missing));
+        hints.setVisibility(View.VISIBLE);
+        checking.setVisibility(View.GONE);
+        input.setVisibility(View.GONE);
+        fix.setVisibility(View.VISIBLE);
+        fix.setText(R.string.fix_app_settings);
+        styleButton(fix, true);
+        fix2.setVisibility(View.VISIBLE);
+        fix2.setText(R.string.fix_store);
+        styleButton(fix2, false);
+        primary.setVisibility(View.VISIBLE);
+        primary.setText(R.string.retry);
+        styleButton(primary, false);
+        copy.setVisibility(View.GONE);
+        secondary.setVisibility(View.GONE);
+    }
+
+    /** Called from "Try again" and when the person comes back from the settings: the web view may work now. */
+    private void retryWebView() {
+        if (!buildWebView()) return;
+        root.requestApplyInsets();
+        start();
+    }
+
+    private String webViewPackage() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            PackageInfo info = WebView.getCurrentWebViewPackage();
+            if (info != null) return info.packageName;
+        }
+        return WEBVIEW_PACKAGE;
+    }
+
+    private void openWebViewSettings() {
+        startSafely(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + webViewPackage())));
+    }
+
+    private void openWebViewStore() {
+        String id = webViewPackage();
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + id)));
+        } catch (ActivityNotFoundException e) {
+            startSafely(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + id)));
+        }
+    }
+
     // ───────────────────────────── the web view ─────────────────────────────
 
+    /** False when this phone has no usable WebView (switched off, being updated, not installed): the constructor throws then. */
     @SuppressLint("SetJavaScriptEnabled")
-    private void buildWebView() {
-        web = new WebView(this);
-        web.setBackgroundColor(getColor(R.color.app_bg));
+    private boolean buildWebView() {
+        try {
+            web = new WebView(this);
+        } catch (RuntimeException | LinkageError e) {
+            web = null;
+            return false;
+        }
+        web.setBackgroundColor(frameColor);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -293,13 +856,20 @@ public class MainActivity extends Activity {
         web.setDownloadListener((url, agent, disposition, mime, length) -> startSave(url, agent, disposition, mime));
         // no JavaScript bridge on purpose: the page cannot call into the app
         root.addView(web, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        return true;
     }
 
     /** The renderer process died (usually out of memory): build a fresh view instead of closing the app. */
     private void rebuildWebView() {
-        root.removeView(web);
-        web.destroy();
-        buildWebView();
+        if (web != null) {
+            root.removeView(web);
+            web.destroy();
+            web = null;
+        }
+        if (!buildWebView()) {
+            showNoWebView();
+            return;
+        }
         root.requestApplyInsets();                          // the fresh view needs the bar heights again
         if (!serverUrl.isEmpty()) connect(serverUrl);
     }
@@ -326,7 +896,10 @@ public class MainActivity extends Activity {
 
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
-            if (isOurs(Uri.parse(url))) pageFailed = false;
+            if (isOurs(Uri.parse(url))) {
+                pageFailed = false;
+                mainUrl = url;                             // called once per main frame load: the document that may fail the screen
+            }
         }
 
         @Override
@@ -343,25 +916,42 @@ public class MainActivity extends Activity {
 
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request.isForMainFrame()) {
-                pageFailed = true;
-                showError(error.getDescription().toString());
-            }
+            if (!request.isForMainFrame()) return;
+            pageFailed = true;
+            if (sslDiagnosed) return;                      // the certificate callback of this attempt already said more than this can
+            SslDiagnosis.Facts f = newFailure();
+            int code = error.getErrorCode();
+            f.description = String.valueOf(error.getDescription());
+            f.handshakeFailed = code == ERROR_FAILED_SSL_HANDSHAKE;
+            f.networkFailure = code == ERROR_HOST_LOOKUP || code == ERROR_CONNECT || code == ERROR_TIMEOUT || code == ERROR_IO;
+            diagnose(f);
         }
 
         @Override
         public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
             if (request.isForMainFrame() && response.getStatusCode() >= 500) {
                 pageFailed = true;
-                showError("HTTP " + response.getStatusCode());
+                SslDiagnosis.Facts f = newFailure();
+                f.httpStatus = response.getStatusCode();
+                f.description = "HTTP " + response.getStatusCode();
+                diagnose(f);
             }
         }
 
         @Override
         public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-            handler.cancel();                              // never continue past a certificate problem
+            handler.cancel();                              // never continue past a certificate problem, whatever resource it is
+            if (!isMainDocument(error.getUrl())) {
+                noteOtherSslError(error);                  // a script, a font or a frame: the page stays, the details mention it
+                return;
+            }
             pageFailed = true;
-            showError(getString(R.string.error_ssl));
+            sslDiagnosed = true;
+            SslDiagnosis.Facts f = newFailure();
+            f.code = codeOf(error.getPrimaryError());
+            SslDiagnosis.Cert cert = certOf(error.getCertificate());
+            if (cert != null) f.chain.add(cert);
+            diagnose(f);
         }
 
         @Override
@@ -446,7 +1036,7 @@ public class MainActivity extends Activity {
     }
 
     /** Edge to edge: the page fills the screen and shows through the status bar and the navigation bar. */
-    private void setupSystemBars() {
+    private void setupSystemBars(boolean lightPage) {
         Window w = getWindow();
         w.setStatusBarColor(Color.TRANSPARENT);
         w.setNavigationBarColor(Color.TRANSPARENT);
@@ -454,13 +1044,33 @@ public class MainActivity extends Activity {
             w.setStatusBarContrastEnforced(false);
             w.setNavigationBarContrastEnforced(false);     // no grey veil behind the three navigation buttons
         }
+        if (Build.VERSION.SDK_INT >= 28) {
+            // draw into the camera cut-out on the short edges too; the side heights below tell the page how far to stay clear of it
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            w.setAttributes(lp);
+        }
         if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
-        applyBarIcons(!isNight());
+        applyBarIcons(lightPage);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             readInsets(insets);
             return insets;
         });
         root.requestApplyInsets();
+    }
+
+    /** The page reported its colour: bar icons, the window and the frame around the page follow it, and it is remembered for the next start. */
+    private void applyTheme(boolean light) {
+        frameColor = light ? BG_LIGHT : BG_DARK;
+        lightFrame = light;
+        applyBarIcons(light);
+        getWindow().setBackgroundDrawable(new ColorDrawable(frameColor));
+        root.setBackgroundColor(frameColor);
+        panel.setBackgroundColor(frameColor);
+        stylePanel();
+        if (web != null) web.setBackgroundColor(frameColor);
+        String name = light ? "light" : "dark";
+        if (!name.equals(prefs.getString(PREF_THEME, ""))) prefs.edit().putString(PREF_THEME, name).apply();
     }
 
     /** Dark icons on a light page, light icons on a dark one. */
@@ -479,6 +1089,7 @@ public class MainActivity extends Activity {
             if (lightPage && Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             w.getDecorView().setSystemUiVisibility(flags);
         }
+        if (Build.VERSION.SDK_INT < 26) w.setNavigationBarColor(lightPage ? NAV_SCRIM : Color.TRANSPARENT);
     }
 
     /**
@@ -490,36 +1101,55 @@ public class MainActivity extends Activity {
         int top;
         int nav;
         int keyboard;
+        int left;
+        int right;
         if (Build.VERSION.SDK_INT >= 30) {
             Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             Insets ime = insets.getInsets(WindowInsets.Type.ime());
             top = bars.top;
             nav = bars.bottom;
+            left = bars.left;
+            right = bars.right;
             keyboard = ime.bottom;
         } else {
             top = insets.getSystemWindowInsetTop();
             nav = insets.getStableInsetBottom();
+            left = insets.getSystemWindowInsetLeft();
+            right = insets.getSystemWindowInsetRight();
+            if (Build.VERSION.SDK_INT >= 28) {
+                DisplayCutout cutout = insets.getDisplayCutout();
+                if (cutout != null) {
+                    left = Math.max(left, cutout.getSafeInsetLeft());
+                    right = Math.max(right, cutout.getSafeInsetRight());
+                }
+            }
             int system = insets.getSystemWindowInsetBottom();
             keyboard = system > nav ? system : 0;
         }
         insetTop = top;
         insetBottom = keyboard > 0 ? 0 : nav;
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) web.getLayoutParams();
-        if (lp.bottomMargin != keyboard) {
-            lp.bottomMargin = keyboard;
-            web.setLayoutParams(lp);
+        insetLeft = left;
+        insetRight = right;
+        if (web != null) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) web.getLayoutParams();
+            if (lp.bottomMargin != keyboard) {
+                lp.bottomMargin = keyboard;
+                web.setLayoutParams(lp);
+            }
         }
-        panel.setPadding(dp(32), dp(32) + top, dp(32), dp(32) + (keyboard > 0 ? keyboard : nav));
+        panel.setPadding(dp(32) + left, dp(32) + top, dp(32) + right, dp(32) + (keyboard > 0 ? keyboard : nav));
         pushInsets();
     }
 
-    /** Tells the page how tall the bars are, in CSS pixels (the page uses them as --cairn-sat and --cairn-sab). */
+    /** Tells the page how big the bars and the cut-out are, in CSS pixels (the page uses them as --cairn-sat, -sab, -sal and -sar). */
     private void pushInsets() {
         if (web == null) return;
         float density = getResources().getDisplayMetrics().density;
         String js = "(function(){var s=document.documentElement.style;"
                 + "s.setProperty('--cairn-sat','" + Math.round(insetTop / density) + "px');"
-                + "s.setProperty('--cairn-sab','" + Math.round(insetBottom / density) + "px');})()";
+                + "s.setProperty('--cairn-sab','" + Math.round(insetBottom / density) + "px');"
+                + "s.setProperty('--cairn-sal','" + Math.round(insetLeft / density) + "px');"
+                + "s.setProperty('--cairn-sar','" + Math.round(insetRight / density) + "px');})()";
         web.evaluateJavascript(js, null);
     }
 
@@ -532,8 +1162,8 @@ public class MainActivity extends Activity {
     private void handleSignal(String line) {
         if (line == null || !line.startsWith("cairn:")) return;
         String body = line.substring(6);
-        if (body.equals("theme:light")) applyBarIcons(true);
-        else if (body.equals("theme:dark")) applyBarIcons(false);
+        if (body.equals("theme:light")) applyTheme(true);
+        else if (body.equals("theme:dark")) applyTheme(false);
         else if (body.equals("notify:ask")) askNotifications(false);
         else if (body.equals("notify:ask!")) askNotifications(true);
         else if (body.startsWith("reply:") && body.length() < 600) showReply(body.substring(6));
@@ -708,7 +1338,33 @@ public class MainActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (panel.getVisibility() == View.GONE && web.canGoBack()) web.goBack();
+        if (web == null || panel.getVisibility() != View.GONE) {      // no page on screen: there is no menu or window to close
+            goBackOrLeave();
+            return;
+        }
+        // The page is asked first: if a menu, a window, a sheet or the drawer is open, closing it is what Back means. The page gets nothing
+        // new for this (no JavaScript interface, no call from the page into the app): the answer is the result of the script below.
+        final boolean[] answered = new boolean[1];
+        final Runnable giveUp = new Runnable() {
+            @Override
+            public void run() {
+                if (answered[0]) return;
+                answered[0] = true;
+                goBackOrLeave();                                       // the page did not answer in time: Back must never get stuck
+            }
+        };
+        ui.postDelayed(giveUp, BACK_ANSWER_MS);
+        web.evaluateJavascript("window.__cairnBack&&window.__cairnBack()", value -> {
+            if (answered[0]) return;
+            answered[0] = true;
+            ui.removeCallbacks(giveUp);
+            if (!"true".equals(value)) goBackOrLeave();                // anything but a plain true: nothing was closed
+        });
+    }
+
+    /** What Back did before the page was asked: one step back in the page's history, or, at its start, the app goes to the background. */
+    private void goBackOrLeave() {
+        if (web != null && panel.getVisibility() == View.GONE && web.canGoBack()) web.goBack();
         else moveTaskToBack(true);
     }
 
@@ -716,25 +1372,36 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         foreground = true;
-        web.onResume();
-        web.evaluateJavascript("window.__cairnBg=false", null);
+        if (web != null) {
+            web.onResume();
+            web.evaluateJavascript("window.__cairnBg=false", null);
+        }
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) nm.cancel(NOTIFY_ID);              // the person is back: the notification has done its job
+        // back from the date or network settings (or from enabling WebView): try again once, not in a loop
+        if (mode == MODE_NO_WEBVIEW) retryWebView();
+        else if (mode == MODE_ERROR && !serverUrl.isEmpty() && SystemClock.elapsedRealtime() - lastConnectMs >= RETRY_GAP_MS) connect(serverUrl);
     }
 
     @Override
     protected void onPause() {
         foreground = false;
-        web.evaluateJavascript("window.__cairnBg=true", null);   // JavaScript keeps running in the background; the page knows it is not on screen
-        web.onPause();
+        if (web != null) {
+            web.evaluateJavascript("window.__cairnBg=true", null);   // JavaScript keeps running in the background; the page knows it is not on screen
+            web.onPause();
+        }
         CookieManager.getInstance().flush();
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
-        root.removeView(web);
-        web.destroy();
+        unwatchNetwork();
+        ui.removeCallbacksAndMessages(null);
+        if (web != null) {
+            root.removeView(web);
+            web.destroy();
+        }
         super.onDestroy();
     }
 }

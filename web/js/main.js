@@ -1,7 +1,7 @@
 // Entry point: boots the session, then keeps the right screen mounted — sign-in, the app shell with home/chat
 // inside, or a public shared page. Views never mount themselves; they only react to `S.route` and the session.
 import { boot, S, on, navigate, chatById } from './state.js';
-import { h, spinner, toast, button } from './ui.js';
+import { h, spinner, toast, button, closeTopLayer } from './ui.js';
 import { register, t, onLang } from './i18n.js';
 import { setPresenceChat } from './api.js';
 import { logo } from './logo.js';
@@ -9,6 +9,8 @@ import { mountAuth, mountVerify } from './views/auth.js';
 import { mountShell, getShell } from './views/shell.js';
 import { mountHome } from './views/home.js';
 import { mountChat } from './views/chat.js';
+import { mountArtifacts } from './views/artifacts.js';
+import { tabOfRoute, enterDirection } from './views/tabbar.js';
 import { mountShared } from './views/shared.js';
 import './viewport.js';
 import './views/settings.js';
@@ -28,6 +30,7 @@ let handle = null;        // auth / shared page handle
 let shell = null;
 let view = null;          // home / chat handle inside the shell
 let viewKey = '';
+let viewTab = -1;        // the bar tab of the screen on show; a screen further along the bar enters from the right, one before it from the left
 let notified = false;
 
 const pill = h('div', { class: 'conn-pill', role: 'status', hidden: true }, spinner(14), h('span'));
@@ -40,7 +43,7 @@ function syncPill() {
 function syncTitle() {
   const name = S.app.assistant || 'Cairn';
   const chat = S.route.name === 'chat' ? chatById(S.route.id) : null;
-  document.title = chat?.title ? `${chat.title} — ${name}` : name;
+  document.title = chat?.title ? `${chat.title} — ${name}` : S.route.name === 'artifacts' && mode === 'app' ? `${t('artifacts.title')} — ${name}` : name;
 }
 
 function safely(fn) { try { fn(); } catch (e) { console.error(e); } }
@@ -48,7 +51,7 @@ function teardown() {
   safely(() => view?.destroy?.());
   safely(() => shell?.destroy?.());
   safely(() => handle?.destroy?.());
-  view = shell = handle = null; viewKey = mode = '';
+  view = shell = handle = null; viewKey = mode = ''; viewTab = -1;
   root.replaceChildren();
 }
 
@@ -76,13 +79,16 @@ function render() {
       teardown(); mode = 'app'; shell = mountShell(root);
       if (!notified) { notified = true; safely(initNotifications); }
     }
-    const key = r.name === 'chat' ? `chat:${r.id}` : 'home';
+    const key = r.name === 'chat' ? `chat:${r.id}` : r.name === 'artifacts' ? 'artifacts' : 'home';
     if (key !== viewKey) {
-      safely(() => view?.destroy?.());
-      viewKey = key;
+      const tab = tabOfRoute(r);
+      const dir = viewKey ? enterDirection(viewTab, tab) : '';    // the first screen, and a chat after a chat, just appear
+      safely(() => view?.destroy?.());                  // the old screen is gone at once; only the new one moves (css/nav.css)
+      viewKey = key; viewTab = tab;
       shell.content.replaceChildren();
+      if (dir) shell.content.dataset.enter = dir; else delete shell.content.dataset.enter;
       shell.setTopbar({ title: null, actions: [], chatId: null });
-      view = r.name === 'chat' ? mountChat(shell.content, r.id) : mountHome(shell.content);
+      view = r.name === 'chat' ? mountChat(shell.content, r.id) : r.name === 'artifacts' ? mountArtifacts(shell.content) : mountHome(shell.content);
       setPresenceChat(r.name === 'chat' ? r.id : null);
     }
   }
@@ -102,6 +108,9 @@ addEventListener('keydown', (e) => {
   if (mod && !e.shiftKey && key === 'k') { e.preventDefault(); getShell()?.focusSearch?.(); }
   else if (mod && e.shiftKey && key === 'o') { e.preventDefault(); navigate('/'); }
 });
+
+// The Android shell asks this first when Back is pressed: true means a layer (menu, window, sheet, drawer) was closed. The page never calls the app.
+window.__cairnBack = closeTopLayer;
 
 try { await boot(); } catch (e) { console.error(e); }
 S.ready = true;

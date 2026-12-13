@@ -223,13 +223,29 @@ export function toast(message, { type = 'info', ms = 3400 } = {}) {
  * openMenu(anchorElement | {x, y}, items, { align: 'start'|'end', width })
  * items: [{ label, icon, sub, onClick, danger, disabled, checked }, { separator: true }, { title: 'Section' }]
  */
+/**
+ * Takes an overlay out of the page with its closing animation: `.leaving` starts it (css/base.css) and its `animationend` removes the
+ * node. The timer is the safety net for when no animation runs (no CSS, a hidden tab, an engine that skips it) and stays under 300 ms.
+ * The layer is inert from the first moment, so it neither takes clicks nor keeps focus while it fades.
+ */
+function leave(layer) {
+  if (!layer.isConnected || layer.classList.contains('leaving')) return;
+  layer.classList.add('leaving');
+  layer.inert = true;
+  let timer = 0;
+  const done = () => { clearTimeout(timer); layer.removeEventListener('animationend', onEnd); layer.remove(); };
+  const onEnd = (e) => { if (/-out$/.test(e.animationName)) done(); };         // only the closing keyframes; other animations inside may end meanwhile
+  layer.addEventListener('animationend', onEnd);
+  timer = setTimeout(done, 280);
+}
+
 export function openMenu(anchor, items, { align = 'start', minWidth } = {}) {
   const layer = h('div', { class: 'menu-layer' });
   const menu = h('div', { class: 'menu', role: 'menu', tabindex: '-1' });
   if (minWidth) menu.style.minWidth = `${minWidth}px`;
   const prevFocus = document.activeElement;
   let closed = false;
-  const close = () => { if (closed) return; closed = true; layer.remove(); document.removeEventListener('keydown', onKey, true); window.removeEventListener('resize', close); try { prevFocus?.focus?.({ preventScroll: true }); } catch { /* ignore */ } };
+  const close = () => { if (closed) return; closed = true; leave(layer); document.removeEventListener('keydown', onKey, true); window.removeEventListener('resize', close); try { prevFocus?.focus?.({ preventScroll: true }); } catch { /* ignore */ } };
   for (const it of items) {
     if (!it) continue;
     if (it.separator) { menu.append(h('div', { class: 'menu-sep', role: 'separator' })); continue; }
@@ -240,6 +256,7 @@ export function openMenu(anchor, items, { align = 'start', minWidth } = {}) {
     }, it.icon && icon(it.icon, { size: 18 }), h('span', { class: 'grow' }, it.label, it.sub && h('span', { class: 'sub' }, it.sub)), it.checked && icon('check', { size: 18, cls: 'check' })));
   }
   layer.append(menu);
+  overlayClose.set(layer, close);
   layer.addEventListener('pointerdown', (e) => { if (e.target === layer) { e.preventDefault(); close(); } });
   layer.addEventListener('contextmenu', (e) => { e.preventDefault(); close(); });
   document.body.append(layer);
@@ -253,6 +270,7 @@ export function openMenu(anchor, items, { align = 'start', minWidth } = {}) {
   menu.style.left = `${left}px`; menu.style.top = `${top}px`;
   menu.style.setProperty('--ox', `${align === 'end' ? 'right' : 'left'} ${oy}`);
   function onKey(e) {
+    if (e.cairnBack) return;                                                                  // a Back press is closeTopLayer's business (see below)
     if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     e.preventDefault();
@@ -281,17 +299,19 @@ export function openModal({ title = '', content, footer, size = '', dismissable 
   const foot = footer ? h('div', { class: 'modal-foot' }, footer) : null;
   const modal = h('div', { class: `modal ${size}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('div', { class: 'modal-head' }, titleEl, closeBtn), body, foot);
   const backdrop = h('div', { class: 'modal-backdrop' }, modal);
+  overlayClose.set(backdrop, dismissable ? () => close() : null);
   let closed = false;
   function close(result) {
     if (closed) return; closed = true;
     document.removeEventListener('keydown', onKey, true);
-    backdrop.remove();
+    leave(backdrop);
     if (--modalDepth === 0) document.documentElement.classList.remove('modal-open');
     try { prevFocus?.focus?.({ preventScroll: true }); } catch { /* ignore */ }
     onClose?.(result);
   }
   function onKey(e) {
-    if (backdrop !== [...document.querySelectorAll('.modal-backdrop')].pop()) return;       // only the top-most modal reacts
+    if (e.cairnBack) return;
+    if (backdrop !== [...document.querySelectorAll('.modal-backdrop:not(.leaving)')].pop()) return;       // only the top-most modal reacts (one that is closing no longer counts)
     if (e.key === 'Escape' && dismissable) { e.stopPropagation(); close(); }
     else if (e.key === 'Tab') {                                                               // keep focus inside
       const f = [...modal.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])')].filter(x => x.offsetParent !== null);
@@ -308,6 +328,47 @@ export function openModal({ title = '', content, footer, size = '', dismissable 
   const auto = modal.querySelector('[autofocus], input:not([type=hidden]), textarea');
   (auto || closeBtn || modal).focus?.({ preventScroll: true });
   return { el: modal, body, foot, close, setTitle: (s) => { titleEl.textContent = s; modal.setAttribute('aria-label', s); } };
+}
+
+// ───────────── the Back button ─────────────
+/** What can lie over the page as a layer of its own: menus and windows (made in this file), the model picker, the file viewer, the voice screen. */
+const OVERLAYS = '.menu-layer, .modal-backdrop, .mp-layer, .fv, .lv';
+const overlayClose = new WeakMap();      // menu or window layer → how to close it (null: a window that cannot be dismissed, so Back leaves it alone)
+const backClosers = [];                  // layers that a view keeps for itself (the project sheet, the drawer): { close, z }
+
+/**
+ * A view with a layer of its own (one that is not found by OVERLAYS) adds a closer for it. close() returns true when it closed something,
+ * and false when its layer is not on screen; z is the layer's z-index, so that the top-most layer is the first to go. Returns the remover.
+ */
+export function onBack(close, z = 0) {
+  const entry = { close, z };
+  backClosers.push(entry);
+  return () => { const i = backClosers.indexOf(entry); if (i >= 0) backClosers.splice(i, 1); };
+}
+
+/**
+ * What the Android shell asks first when Back is pressed (`window.__cairnBack`, set in main.js): close the layer that is on top, and say so.
+ * "On top" is by z-index and, among equals, the one that came last. False: nothing was there to close, and Back does its usual work.
+ */
+export function closeTopLayer() {
+  const stack = [];
+  for (const el of document.querySelectorAll(OVERLAYS)) {
+    if (el.classList.contains('leaving')) continue;                                   // already on its way out
+    stack.push({ z: parseInt(getComputedStyle(el).zIndex, 10) || 0, close: () => { closeOverlay(el); return true; } });
+  }
+  stack.push(...backClosers);
+  const order = new Map(stack.map((layer, i) => [layer, i]));
+  stack.sort((a, b) => b.z - a.z || order.get(b) - order.get(a));
+  for (const layer of stack) if (layer.close()) return true;
+  return false;
+}
+
+function closeOverlay(el) {
+  if (overlayClose.has(el)) { overlayClose.get(el)?.(); return; }
+  // A layer of another file: all of those answer to Escape on the document. The flag keeps the menus, windows and drawer out of it.
+  const key = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  key.cairnBack = true;
+  document.dispatchEvent(key);
 }
 
 /** Yes/no dialog → Promise<boolean>. */

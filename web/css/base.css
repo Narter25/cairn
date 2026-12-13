@@ -19,7 +19,7 @@
   /* The Android app draws the page under its see-through status and navigation bars and reports their height as
      --cairn-sat / --cairn-sab (MainActivity); browsers and iOS report it through env(). The larger of the two wins. */
   --safe-t: max(env(safe-area-inset-top, 0px), var(--cairn-sat, 0px)); --safe-b: max(env(safe-area-inset-bottom, 0px), var(--cairn-sab, 0px));
-  --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px);
+  --safe-l: max(env(safe-area-inset-left, 0px), var(--cairn-sal, 0px)); --safe-r: max(env(safe-area-inset-right, 0px), var(--cairn-sar, 0px));
 
   /* light */
   --bg: #F5F6F8; --bg-2: #ECEEF2; --surface: #FFFFFF; --surface-2: #F1F3F6; --surface-3: #E8EBF0;
@@ -251,6 +251,15 @@ svg.icon { display: block; flex: none; stroke: currentColor; fill: none; stroke-
   .modal-body:last-child { padding-bottom: calc(18px + var(--safe-b)); }          /* a sheet without a footer must clear the navigation bar */
 }
 
+/* closing: ui.js adds .leaving, which plays these, and removes the node on animationend (after 280 ms at the latest).
+   A menu leaves quickly, a window as a pop-out, a phone's bottom sheet downwards, the dimmed backdrop fades. Transform and opacity only. */
+.menu-layer.leaving, .modal-backdrop.leaving { pointer-events: none; }
+.menu-layer.leaving .menu { animation: pop-out var(--dur-1) var(--ease) forwards; }
+.modal-backdrop.leaving { animation: fade-out var(--dur-2) var(--ease) forwards; }
+.modal-backdrop.leaving .modal { animation: pop-out var(--dur-2) var(--ease) forwards; }
+@media (max-width: 640px) { .modal-backdrop.leaving .modal { animation-name: sheet-out; } }
+:root[data-perf="low"] .modal-backdrop.leaving, :root[data-perf="low"] .modal-backdrop.leaving .modal { animation-duration: var(--dur-1); }
+
 html.modal-open, html.modal-open body { overflow: hidden; }
 
 /* ── toasts ── */
@@ -286,6 +295,9 @@ html.modal-open .toast.leaving { animation-name: toast-out-top; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes pop { from { opacity: 0; transform: scale(.94) translateY(-4px); } }
 @keyframes sheet { from { transform: translateY(40%); opacity: .4; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes pop-out { to { opacity: 0; transform: scale(.96) translateY(-2px); } }
+@keyframes sheet-out { to { transform: translateY(100%); } }
 @keyframes toast-in { from { opacity: 0; transform: translateY(14px) scale(.96); } }
 @keyframes toast-out { to { opacity: 0; transform: translateY(8px) scale(.97); } }
 @keyframes toast-in-top { from { opacity: 0; transform: translateY(-14px) scale(.96); } }
