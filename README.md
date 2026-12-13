@@ -14,7 +14,7 @@
 | **Проекты** | Просите «сделай приложение / страницу / игру / скрипт» — файлы собираются в проект: **живой предпросмотр**, исходный код с подсветкой, сравнение версий, история с откатом, **скачивание ZIP**, импорт готового проекта. Правки точечные (поиск/замена): ассистент не трогает то, о чём не просили. |
 | **Графика и анимации** | Делаются кодом: SVG, Canvas, CSS, WebGL — и сразу видны в предпросмотре. |
 | **Вложения** | Изображения, видео, звук, PDF, документы, таблицы, код и любые текстовые файлы (в том числе от 10 КБ). Только **анализ**: видео разбирается по кадрам и звуковой дорожке (расшифровка речи). |
-| **Четыре модели** | **Opal 1 · Quartz 1 · Topaz 1 · Sapphire 1** (по шкале Мооса: от лёгкой до флагмана). Выбор модели и уровня рассуждений над полем ввода. Версии «1.5» добавляются позже одной записью в конфиге. |
+| **Четыре модели** | **Opal 1.5 · Quartz 1.5 · Topaz 1.5 · Sapphire 1.5** (по шкале Мооса: от лёгкой до флагмана). Выбор модели и уровня рассуждений над полем ввода. Topaz и Sapphire — платные (подписка за звёзды Telegram, [docs/BILLING.md](docs/BILLING.md)); новые версии добавляются одной записью в конфиге. |
 | **Лимиты** | Свой лимит сообщений на **каждую модель и аккаунт** (не на чат), окно обновляется каждые **5 часов**; исчерпанная модель блокируется во всех чатах аккаунта, остальные работают. |
 | **Рассуждения и поиск** | Глубина рассуждений зависит от модели и выбранного уровня. Веб-поиск включается автоматически, когда нужен свежий факт; источники показываются под ответом. |
 | **Голос** | Озвучка ответов (**Fish Audio**, два голоса: мужской и женский), **голосовое сообщение** и **живой голосовой диалог**. Выбранный голос и скорость запоминаются в настройках. Без Fish — голос браузера. |
@@ -66,21 +66,25 @@ npm run demo            # сервер + имитация провайдеров
 | Убедиться, что ключи не утекут | [docs/SECURITY.md](docs/SECURITY.md), раздел 9 · `npm run check:publish` |
 
 Коротко: `node tools/hosted-env.js .env https://ИМЯ.alwaysdata.net` делает из вашего рабочего `.env` файл для сервера (ключи переносятся как есть),
-`bash tools/make-keystore.sh --upload ВЛАДЕЛЕЦ/РЕПО` создаёт ключ подписи APK и кладёт его в секреты GitHub, а тег `v1.0.0` запускает сборку и выпуск релиза
-(`.github/workflows/android.yml`). Бесплатный тариф даёт 100 МБ диска и только некоммерческое использование; остальные оговорки — в [docs/HOSTING.md](docs/HOSTING.md), раздел 0.
+`bash tools/make-keystore.sh --upload ВЛАДЕЛЕЦ/РЕПО` создаёт ключ подписи APK и кладёт его в секреты GitHub, а тег `v1.1.0` (следующий — `v1.1.1` и т. д.) запускает сборку и выпуск релиза
+(`.github/workflows/android.yml`). Бесплатный тариф даёт 1 ГБ диска, 256 МБ памяти и 1/4 процессора, только некоммерческое использование и адрес вида `ИМЯ.alwaysdata.net`; остальные оговорки — в [docs/HOSTING.md](docs/HOSTING.md), раздел 0.
 
 ## Модели
 
 | Модель | Для чего | Лимит на 5 ч | Уровни рассуждений |
 |---|---|---|---|
-| **Opal 1** | быстро и легко: ответы, правки, переводы, вопросы по картинкам | 100 | auto · low · medium |
-| **Quartz 1** | универсальная, выбор по умолчанию | 60 | auto · low · medium · high |
-| **Topaz 1** | разработка: многофайловые проекты, рефакторинг, отладка | 30 | auto · low · medium · high |
-| **Sapphire 1** | флагман: архитектура, сложные баги, длинный анализ | 12 | auto · medium · high · max |
+| **Opal 1.5** | быстро и легко: ответы, правки, переводы, вопросы по картинкам | 100 | auto · low · medium |
+| **Quartz 1.5** | универсальная, выбор по умолчанию | 60 | auto · low · medium · high |
+| **Topaz 1.5** 🔒 | разработка: многофайловые проекты, рефакторинг, отладка | 30 | auto · low · medium · high |
+| **Sapphire 1.5** 🔒 | флагман: архитектура, сложные баги, длинный анализ | 12 | auto · medium · high · max |
 
 За каждой моделью стоит **цепочка каналов** у разных провайдеров (Google AI Studio, Groq, NVIDIA NIM, OpenRouter, Mistral, DeepSeek…).
 Cairn пробует канал за каналом: если у провайдера кончился лимит, он завис или недоступен в вашем регионе — ответ автоматически идёт по следующему.
-Чем больше ключей, тем надёжнее. Подробности и как добавить «1.5» — в [docs/MODELS.md](docs/MODELS.md).
+Чем больше ключей, тем надёжнее. Подробности и как добавить новую версию — в [docs/MODELS.md](docs/MODELS.md).
+
+**Платные тарифы.** Topaz и Sapphire открываются подпиской: **Waypoint** (Topaz) и **Summit** (Topaz и Sapphire), месяц или год, оплата звёздами Telegram
+через платёжного бота. Платёж включает тариф сам, повторная доставка не задваивает зачисление. Всё выключено, пока в `.env` нет данных бота; настройка
+одной командой `node tools/telegram-setup.js`, подробности и **условия хостинга** — в [docs/BILLING.md](docs/BILLING.md).
 
 ## Структура проекта
 
@@ -89,22 +93,25 @@ cairn/
 ├─ server/                  сервер (Node.js, без зависимостей)
 │  ├─ index.js              запуск, маршруты, отчёт при старте
 │  ├─ config.js             .env + config/*.json (все ключи читаются только здесь)
-│  ├─ routes/               account.js · chats.js · media.js (файлы, проекты, голос, health)
+│  ├─ routes/               account.js · chats.js · media.js (файлы, проекты, голос, health) · billing.js (тарифы и webhook Telegram)
 │  └─ lib/                  auth · chats · runs (фоновые запуски) · llm (маршрутизация по каналам) · limits
+│                           billing · bot · telegram (платные тарифы) · shell (оффлайн-оболочка)
 │                           prompts · context · plan · project · files · voice · search · mail · push · store …
 ├─ web/                     клиент (ES-модули, без сборки)
 │  ├─ index.html  sw.js  manifest.webmanifest
-│  ├─ js/                   main · state · api · ui · i18n · logo · markdown · attachments · voice · notify · viewport
-│  │  └─ views/             auth · shell · home · chat · composer · models · project · shared · settings
-│  ├─ css/                  base · app · chat · project · attach · voice · settings · markdown · fonts
+│  ├─ js/                   main · state · api · ui · i18n · logo · markdown · attachments · voice · notify · viewport · pwa · early
+│  │  └─ views/             auth · shell · home · chat · composer · models · project · shared · settings · billing
+│  ├─ css/                  base · app · chat · project · attach · voice · settings · billing · markdown · fonts
 │  └─ fonts/ icons/         шрифты (Inter, Lora; лежат локально) и значки приложения
 ├─ android/                 приложение для Android: тонкая оболочка над вашим сервером (Gradle, Java, без ключей и без сервера)
 ├─ .github/workflows/       ci.yml (тесты и проверка секретов) · android.yml (сборка APK и релиз)
-├─ config/                  models.json · providers.json · voices.json  (правьте копии *.local.json)
+├─ config/                  models.json · providers.json · voices.json · plans.json  (правьте копии *.local.json)
 ├─ tools/                   doctor.js (проверка) · admin.js (аккаунты, лимиты, резервные копии) · dev-mock.js
 │                           hosted-env.js (.env для хостинга) · publish-check.js (проверка секретов) · make-keystore.sh (ключ подписи APK)
-├─ test/                    автотесты сервера (86 проверок) и имитации провайдеров
-├─ docs/                    TERMUX · HOSTING · ANDROID · PROVIDERS · MODELS · TUNING · VOICE · SECURITY · TROUBLESHOOTING · LIMITATIONS · API
+│                           telegram-setup.js (платёжный бот: токен, webhook, профиль)
+├─ test/                    автотесты (123 проверки) и имитации провайдеров и Telegram
+├─ docs/                    TERMUX · HOSTING · ANDROID · PROVIDERS · MODELS · BILLING · TUNING · VOICE · SECURITY · TROUBLESHOOTING · LIMITATIONS · API
+│                           telegram/ (иконка и английские тексты профиля платёжного бота)
 ├─ .env.example             шаблон настроек и ключей
 ├─ LICENSE                  MIT
 └─ data/                    создаётся при запуске: аккаунты, чаты, файлы, проекты (в резервной копии!)
@@ -141,7 +148,7 @@ npm run admin -- users                      # аккаунты
 npm run admin -- passwd ada                 # новый пароль (если почта ещё не настроена)
 npm run admin -- verify ada                 # отметить e-mail подтверждённым (если почта ещё не настроена)
 npm run admin -- usage                      # расход лимитов
-npm run admin -- reset-limits ada quartz-1  # обнулить счётчик
+npm run admin -- reset-limits ada quartz-1.5  # обнулить счётчик
 npm run admin -- backup                     # архив папки data/
 ```
 

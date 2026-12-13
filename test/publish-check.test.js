@@ -116,6 +116,23 @@ describe('publish-check', () => {
     assert.ok(!r2.out.includes('ivan.petrov'));
   });
 
+  test('an unpacked APK passes: the Gradle metadata inside it is not a build output; a real android/build folder still is', () => {
+    const apk = tree({
+      'AndroidManifest.xml': 'x', 'classes.dex': 'dex', 'resources.arsc': 'arsc', 'res/mipmap-mdpi-v4/ic_launcher.png': 'png',
+      'META-INF/MANIFEST.MF': 'Manifest-Version: 1.0\n', 'META-INF/CERT.SF': 'Signature-Version: 1.0\n', 'META-INF/CERT.RSA': 'cert',
+      // every Android Gradle Plugin build puts this file into the APK; it once made the release workflow fail
+      'META-INF/com/android/build/gradle/app-metadata.properties': 'appMetadataVersion=1.1\nandroidGradlePluginVersion=8.7.3\n'
+    });
+    const ok = run(apk);
+    assert.equal(ok.code, 0, ok.out);
+
+    const project = tree({ 'android/build/outputs/log.txt': 'x', 'android/app/build/intermediates/a.txt': 'x' });
+    const bad = run(project);
+    assert.equal(bad.code, 1);
+    assert.match(bad.out, /android\/build\/outputs\/log\.txt.*результаты сборки/);
+    assert.match(bad.out, /android\/app\/build\/intermediates\/a\.txt.*результаты сборки/);
+  });
+
   test('a symbolic link is refused', (t) => {
     const dir = tree({ 'a.txt': 'x' });
     try { fs.symlinkSync(path.join(dir, 'a.txt'), path.join(dir, 'link.txt')); } catch { return t.skip('symlinks are not available here'); }

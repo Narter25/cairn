@@ -55,7 +55,7 @@ describe('hosted-env', () => {
     const env = parse(text);
     assert.equal(env.PUBLIC_URL, 'https://cairn-demo.alwaysdata.net');
     assert.equal(env.TRUST_PROXY, '1');
-    assert.equal(env.MAX_DATA_MB, '70');
+    assert.equal(env.MAX_DATA_MB, '600');
     assert.equal(env.MAX_UPLOAD_MB, '5');
     assert.equal(env.TERMUX_NOTIFY, '0');
     for (const gone of ['PORT', 'HOST', 'DATA_DIR', 'TLS_CERT']) assert.ok(!(gone in env), `${gone} should be gone`);
@@ -90,7 +90,7 @@ describe('hosted-env', () => {
     assert.equal(c.url, 'https://cairn-demo.alwaysdata.net');
     assert.equal(c.proxy, true);
     assert.equal(c.secure, true);
-    assert.equal(c.cap, 70 * 1024 * 1024);
+    assert.equal(c.cap, 600 * 1024 * 1024);
     assert.equal(c.up, 5 * 1024 * 1024);
   });
 

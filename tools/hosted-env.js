@@ -2,7 +2,7 @@
 // Cairn hosted-env: превращает ваш рабочий .env (с ключами) в .env для сервера на хостинге. Руками править ничего не нужно.
 //
 //   node tools/hosted-env.js ~/cairn/.env https://имя.alwaysdata.net
-//   node tools/hosted-env.js ~/cairn/.env https://имя.alwaysdata.net --out ~/hosted.env --max-data-mb 70 --max-upload-mb 5
+//   node tools/hosted-env.js ~/cairn/.env https://имя.alwaysdata.net --out ~/hosted.env --max-data-mb 600 --max-upload-mb 5
 //
 // Что меняется: PUBLIC_URL (адрес сайта), TRUST_PROXY=1 (перед сервером стоит прокси хостинга), MAX_DATA_MB и MAX_UPLOAD_MB
 // (дисковые ограничения бесплатного тарифа), TERMUX_NOTIFY=0. Что убирается: HOST, PORT, IP, DATA_DIR, TLS_CERT, TLS_KEY
@@ -21,7 +21,7 @@ const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[
 if (!positional.length || args.includes('--help') || args.includes('-h')) {
   console.log(`Cairn hosted-env: .env для хостинга из вашего рабочего .env
 
-  node tools/hosted-env.js ПУТЬ/К/.env https://имя.alwaysdata.net [--out ФАЙЛ] [--max-data-mb 70] [--max-upload-mb 5]
+  node tools/hosted-env.js ПУТЬ/К/.env https://имя.alwaysdata.net [--out ФАЙЛ] [--max-data-mb 600] [--max-upload-mb 5]
 
 Результат по умолчанию: .env.hosted рядом с исходным файлом. Ключи не печатаются.`);
   process.exit(positional.length ? 0 : 2);
@@ -50,7 +50,7 @@ const num = (name, dflt) => {
 const SET = {
   PUBLIC_URL: origin,
   TRUST_PROXY: '1',
-  MAX_DATA_MB: num('max-data-mb', '70'),
+  MAX_DATA_MB: num('max-data-mb', '600'),
   MAX_UPLOAD_MB: num('max-upload-mb', '5'),
   TERMUX_NOTIFY: '0'
 };
