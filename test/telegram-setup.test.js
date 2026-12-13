@@ -96,8 +96,11 @@ describe('tools/telegram-setup.js', () => {
       const p = spawn(process.execPath, [path.join(ROOT, 'tools/telegram-setup.js'), '--no-profile'], { env: { ...process.env, CAIRN_TEST_TELEGRAM_BASE: `http://127.0.0.1:${port}`, CAIRN_ENV_FILE: envFile, TELEGRAM_SETUP_TOKEN: TOKEN }, stdio: ['pipe', 'pipe', 'pipe'] });
       let stdout = ''; p.stdout.on('data', (d) => { stdout += d; }); p.stderr.on('data', (d) => { stdout += d; });
       p.on('close', (code) => resolve({ code, stdout }));
-      p.stdin.write('\n');            // "I pressed Start"
-      setTimeout(() => p.stdin.end('\n'), 400);    // "yes, that is me"
+      let step = 0;                    // answer each question when it appears, not on a timer (a slow phone starts the script late)
+      p.stdout.on('data', () => {
+        if (step === 0 && stdout.includes('Enter, когда нажали Start')) { step = 1; p.stdin.write('\n'); }          // "I pressed Start"
+        else if (step === 1 && stdout.includes('Это вы?')) { step = 2; p.stdin.end('\n'); }                          // "yes, that is me"
+      });
     });
     assert.equal(r.code, 0, r.stdout);
     assert.match(fs.readFileSync(envFile, 'utf8'), /^TELEGRAM_ADMIN_ID=4242$/m);
