@@ -8,7 +8,7 @@ import { HttpError } from './http.js';
 
 const doc = openDoc(path.join(cfg.dataDir, 'usage.json'), { u: {} });
 
-// Each entry is one model *version*: id = "<family>-<version>", e.g. "opal-1.5".
+// Each entry is one model *version*: id = "<family>-<version>", e.g. "opal-1.6".
 // Every version has its own chain of providers and its own quota. Add a version = add one entry
 // to config/models.json (see docs/MODELS.md); set "enabled": false to hide it.
 export const models = modelsConfig.models.filter(m => m.enabled !== false);
@@ -25,8 +25,20 @@ export function resolveModelId(id) {
   return modelsConfig.defaultModel && modelById(modelsConfig.defaultModel) ? modelsConfig.defaultModel : models[0].id;
 }
 
+// The 1.6 rollout replaces 1.5 in place. Custom deployments with both versions keep separate quotas.
+function predecessor(modelId) {
+  const old = modelId.replace(/-1\.6$/, '-1.5');
+  return old !== modelId && !modelById(old) ? old : null;
+}
+
 function slot(uid, modelId) {
   const u = (doc.data.u[uid] ||= {});
+  const old = predecessor(modelId);
+  if (old && u[old] && !u[modelId]) {
+    u[modelId] = u[old];
+    delete u[old];
+    doc.save();
+  }
   const s = (u[modelId] ||= { start: 0, count: 0 });
   const now = Date.now();
   if (s.start && now - s.start >= WINDOW_MS) { s.start = 0; s.count = 0; }
@@ -35,8 +47,12 @@ function slot(uid, modelId) {
 
 export function limitFor(modelId) {
   const m = modelById(modelId);
-  const env = Number(process.env[`LIMIT_${modelId.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`]); // e.g. LIMIT_OPAL_1=150
-  return Number.isFinite(env) && env > 0 ? env : (m?.limit ?? 20);
+  for (const id of [modelId, predecessor(modelId)]) {
+    if (!id) continue;
+    const env = Number(process.env[`LIMIT_${id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`]);
+    if (Number.isFinite(env) && env > 0) return env;
+  }
+  return m?.limit ?? 20;
 }
 
 export function status(uid, modelId) {
@@ -74,7 +90,12 @@ export function refund(uid, modelId) {
 }
 
 export function resetUser(uid, modelId = null) {
-  if (modelId) delete (doc.data.u[uid] || {})[modelId]; else delete doc.data.u[uid];
+  if (modelId) {
+    const u = doc.data.u[uid] || {};
+    delete u[modelId];
+    const old = predecessor(modelId);
+    if (old) delete u[old];
+  } else delete doc.data.u[uid];
   doc.save();
 }
 export function dropUser(uid) { delete doc.data.u[uid]; doc.save(); }

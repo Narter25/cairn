@@ -76,6 +76,26 @@ export function sendTestPush() {
 
 // ── in-page cues ──
 let actx = null;
+export function primeChime() {
+  if (setting('notifySound') === false) return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) { actx ||= new AC(); actx.resume?.().catch(() => {}); }
+  } catch { /* sound is optional */ }
+}
+
+export function timerAlert(text) {
+  toast(text, { ms: 9000 });
+  if (setting('notifySound') !== false) chime();
+  if (!inBackground()) return;
+  markTitle();
+  if (setting('notifyPush') === false) return;
+  if (appCanNotify) notifyApp(text);
+  else if (pushSupported() && Notification.permission === 'granted') {
+    registration().then(reg => reg?.showNotification('Cairn', { body: text, tag: 'cairn-timer', icon: '/icons/icon-192.png' })).catch(() => {});
+  }
+}
+
 function chime() {
   try {
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;

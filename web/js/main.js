@@ -82,11 +82,14 @@ function render() {
     const key = r.name === 'chat' ? `chat:${r.id}` : r.name === 'artifacts' ? 'artifacts' : 'home';
     if (key !== viewKey) {
       const tab = tabOfRoute(r);
-      const dir = viewKey ? enterDirection(viewTab, tab) : '';    // the first screen, and a chat after a chat, just appear
+      const dir = viewKey ? enterDirection(viewTab, tab) : '';
+      const switchingChats = r.name === 'chat' && viewKey.startsWith('chat:');
       safely(() => view?.destroy?.());                  // the old screen is gone at once; only the new one moves (css/nav.css)
       viewKey = key; viewTab = tab;
       shell.content.replaceChildren();
-      if (dir) shell.content.dataset.enter = dir; else delete shell.content.dataset.enter;
+      if (dir) shell.content.dataset.enter = dir;
+      else if (switchingChats) shell.content.dataset.enter = 'chat';
+      else delete shell.content.dataset.enter;
       shell.setTopbar({ title: null, actions: [], chatId: null });
       view = r.name === 'chat' ? mountChat(shell.content, r.id) : r.name === 'artifacts' ? mountArtifacts(shell.content) : mountHome(shell.content);
       setPresenceChat(r.name === 'chat' ? r.id : null);

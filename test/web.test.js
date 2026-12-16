@@ -250,6 +250,26 @@ function cssRules(css, prefix) {
     .filter(r => r.selector.split(',').some(sel => sel.trim().startsWith(prefix)));
 }
 
+describe('Updated model families and chat appearance', () => {
+  it('follows the same family on a new turn and keeps old message labels intact', () => {
+    const r = underBrowserStub(`
+      const { S, currentModelId, modelLabel } = await load('js/state.js');
+      S.models = ['quartz', 'topaz', 'opal'].map(family => ({ family, version: '1.6', id: family + '-1.6' }));
+      S.user = { settings: { model: 'opal-1.5' } };
+      return [currentModelId(null), currentModelId({ model: 'topaz-1.5' }), modelLabel('topaz-1.5')];
+    `);
+    assert.deepEqual(r, ['opal-1.6', 'topaz-1.6', 'Topaz 1.5']);
+  });
+  it('retains the original amber accents and limits the landscape to new chats', () => {
+    const css = fs.readFileSync(path.join(WEB, 'css/base.css'), 'utf8');
+    assert.deepEqual([...css.matchAll(/--accent: (#[A-F0-9]{6});/g)].map(m => m[1]), ['#E39A0B', '#F5B83D', '#F5B83D']);
+    const app = fs.readFileSync(path.join(WEB, 'css/app.css'), 'utf8');
+    assert.match(app, /:root\[data-chat-background="off"\] \.home::before \{ content: none;/);
+    assert.match(app, /\.home\.sending::before \{ opacity: 0;/);
+    assert.doesNotMatch(fs.readFileSync(path.join(WEB, 'css/chat.css'), 'utf8'), /ridge\.svg/);
+  });
+});
+
 describe('the bottom navigation and the Artifacts screen', () => {
   it('has a /artifacts route, keeps the other routes as they were, and orders the tabs Home, Chats, Artifacts, Settings', () => {
     const r = underBrowserStub(`
@@ -920,6 +940,52 @@ describe('Android: when the page does not open', () => {
 // The rules behind the error screen are plain Java on purpose, so they can run here when a JDK is around (otherwise this is skipped).
 const JVM_ENV = { ...process.env, JAVA_TOOL_OPTIONS: '', _JAVA_OPTIONS: '' };
 const HAS_JDK = ['javac', 'java', 'keytool'].every(tool => !spawnSync(tool, ['-version'], { env: JVM_ENV }).error);
+
+describe('Android device actions', () => {
+  it('requires an exact origin, a supported foreground page and user confirmation', () => {
+    const main = javaSource('MainActivity.java');
+    assert.match(main, /view == web && foreground && !pageFailed && panel\.getVisibility\(\) == View\.GONE/);
+    assert.match(main, /DeviceAction\.trusted\(serverUrl, view\.getUrl\(\), source\)/);
+    assert.match(main, /setPositiveButton\(R\.string\.device_open,[\s\S]*?!allowDeviceAction\(view, source\)[\s\S]*?startActivity\(intent\)/);
+    assert.match(readAndroid('AndroidManifest.xml'), /com\.android\.alarm\.permission\.SET_ALARM/);
+    assert.doesNotMatch(readAndroid('AndroidManifest.xml'), /SCHEDULE_EXACT_ALARM|USE_EXACT_ALARM|WRITE_SETTINGS/);
+    for (const id of ['ACTION_SET_ALARM', 'ACTION_SHOW_ALARMS', 'ACTION_SET_TIMER', 'EXTRA_LENGTH', 'EXTRA_MINUTES', 'EXTRA_HOUR']) {
+      assert.ok(main.includes('AlarmClock.' + id));
+    }
+  });
+  it('validates each native action and rejects other pages or malformed requests on a JVM', { skip: !HAS_JDK }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cairn-actions-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'Actions.java'), `package com.fieldstone.cairn;
+class Actions {
+    static DeviceAction command(String value) { return DeviceAction.parse("cairn-device:" + value); }
+    public static void main(String[] args) {
+        String base = "https://cairn.example";
+        assert DeviceAction.trusted(base, base + "/", base);
+        assert DeviceAction.trusted(base, base + "/c/a_0", base + "/c/a_0");
+        assert !DeviceAction.trusted(base, base + "/", base + ".evil.example");
+        for (String page : new String[]{"/preview/a", "/s/public", ".example/", ":1234/", "/api/file", "/c/../bad"})
+            assert !DeviceAction.trusted(base, base + page, base);
+        assert command("alarm:00:00").value == 0;
+        assert command("alarm:23:59").value == 1439;
+        assert command("timer:86400").value == 86400;
+        assert command("timer:1").kind == DeviceAction.Kind.TIMER;
+        for (String name : new String[]{"alarms", "wifi", "bluetooth", "sound", "display", "battery"}) assert command(name) != null;
+        for (String bad : new String[]{"timer:-1", "timer:0", "timer:86401", "timer:2147483648", "alarm:24:00",
+                "alarm:00:60", "alarm:20:10:30", "wifi:open", "intent://example", "timer:20;wifi", "shutdown"})
+            assert command(bad) == null;
+    }
+}`);
+      for (const [exe, args] of [
+        ['javac', ['-d', dir, path.join(ANDROID, JAVA, 'DeviceAction.java'), 'Actions.java']],
+        ['java', ['-ea', '-cp', dir, 'com.fieldstone.cairn.Actions']]
+      ]) {
+        const r = spawnSync(exe, args, { cwd: dir, env: JVM_ENV, encoding: 'utf8', timeout: 30000 });
+        assert.equal(r.status, 0, r.stderr);
+      }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
 
 const DIAGNOSIS_HARNESS = String.raw`package com.fieldstone.cairn;
 

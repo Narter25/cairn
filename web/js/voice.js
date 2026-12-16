@@ -8,6 +8,7 @@ import { api, request, openRun } from './api.js';
 import { S, emit, settings, setting, navigate, upsertChat, setQuota, runIdOf, modelLabel } from './state.js';
 import { stripMarkers } from './markdown.js';
 import { liveDisplay } from './shared/protocol.js';
+import { runCommand } from './timers.js';
 import { logo } from './logo.js';
 import { encodeWav, resample, concat } from './audio.js';
 
@@ -434,6 +435,8 @@ export function openLiveVoice({ chatId = null, model, effort, onClose } = {}) {
     if (closed) return;
     if (text.replace(/[\s.,!?…-]/g, '').length < 2) { set('listening'); return; }
     you.textContent = `${t('voice.you')}: ${text}`; ai.textContent = '';
+    const local = runCommand(text, { live: true });
+    if (local !== null) { ai.textContent = local; set('listening'); return; }
     await sendText(text);
   }
 

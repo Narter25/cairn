@@ -123,11 +123,15 @@ function parseOpts(user, meta, body) {
 function ensureIdle(uid, chatId) { if (byChat.has(ckey(uid, chatId))) throw new HttpError(409, 'busy', 'This chat is still working on the previous message'); }
 async function loadMetas(uid, ids) {
   const out = [];
-  for (const id of ids.slice(0, 12)) {
+  // A single video may contain twelve frames, an audio track and the original.
+  if (ids.length > 60) throw bad('too_many_parts', 'Too many attachment parts. Send fewer files at once.');
+  for (const id of ids) {
     const m = await files.getMeta(uid, id);
     if (!m) throw bad('bad_attachment', 'An attached file is no longer available. Attach it again.');
     out.push(m);
   }
+  if (new Set(out.map(m => m.group && ['image', 'video', 'audio'].includes(m.kind) ? `group:${m.group}` : m.id)).size > 20)
+    throw bad('too_many_parts', 'Too many files. Send fewer files at once.');
   return out;
 }
 const cleanText = (t) => (typeof t === 'string' ? t.replace(/\r\n/g, '\n') : '');
@@ -344,7 +348,9 @@ async function execute(run) {
     const metas = [];
     for (const a of userMsg.attachments || []) { const m = await files.getMeta(uid, a.id); if (m) metas.push(m); }
     const plan = planTurn({ text: userMsg.text, model, effort: run.o.effort, hasProject: !project.empty, attachKinds: metas.map(m => m.kind), historyLen: history.length, autoSearch: run.o.autoSearch });
-    plan.needsVision = metas.some(m => m.kind === 'image' || m.pages?.length);
+    const previous = history.findLast(m => m.role === 'user');
+    const followUp = !metas.length && (userMsg.text.length < 300 || /image|screenshot|frame|picture|photo|video|картин|скрин|фото|кадр|видео|изображени/i.test(userMsg.text));
+    plan.needsVision = [...metas, ...(followUp ? previous?.attachments || [] : [])].some(m => (m.kind === 'image' && !/svg/.test(m.mime)) || (Array.isArray(m.pages) ? m.pages.length : m.pages) > 0);
     if (run.o.voice) {
       plan.projectMode = false; plan.expectLong = false; plan.maxTokens = Math.min(plan.maxTokens, 900);
       if ((plan.effort === 'high' || plan.effort === 'max') && model.efforts.includes('medium')) plan.effort = 'medium';
@@ -361,7 +367,7 @@ async function execute(run) {
     if (run.ctrl.signal.aborted) throw new LlmError('aborted', { kind: 'aborted' });
 
     setPhase(run, 'preparing');
-    const prep = await prepare({ uid, current: metas, history });
+    const prep = await prepare({ uid, current: metas, history, followUp });
     const base = { user, model, plan, tz: run.o.tz, history, text: userMsg.text, prep, project, searchBlock, summary: doc.data.summary, voice: run.o.voice };
     let extraTurns = run.mode === 'continue'
       ? [{ role: 'assistant', content: markersToPlain(assistant.text || '') || '(empty)' }, { role: 'user', content: CONTINUE_PROMPT }]

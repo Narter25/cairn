@@ -19,6 +19,7 @@ register({
     'set.email_confirmed': 'Confirmed', 'set.email_unconfirmed': 'Not confirmed', 'set.email_pending': 'Waiting for confirmation: {email}', 'set.confirm': 'Confirm', 'set.email_sent': 'We sent a code to the new address.',
     'set.member_since': 'Member since {date}', 'set.owner': 'Owner', 'set.sign_out': 'Sign out',
     'set.language': 'Language', 'set.language_d': 'The interface language. Replies follow the language you write in.', 'set.theme': 'Theme', 'set.theme_d': 'Auto follows your device.',
+    'set.background': 'Chat background', 'set.background_d': 'Show the landscape until you send the first message.',
     'set.theme.auto': 'Auto', 'set.theme.light': 'Light', 'set.theme.dark': 'Dark', 'set.glass': 'Liquid Glass', 'set.glass_d': 'Translucent buttons and panels with a soft highlight.',
     'set.perf': 'Performance', 'set.perf_d': 'Reduced effects keep animations smooth on slower devices. Auto adapts to the frame rate.', 'set.perf.auto': 'Auto', 'set.perf.on': 'Reduced', 'set.perf.off': 'Full',
     'set.font': 'Typeface of replies', 'set.font_d': 'How the assistant’s answers are set. Code and tables always use their own faces.', 'set.font.serif': 'Serif', 'set.font.sans': 'Sans', 'set.font_sample': 'A cairn is a stack of stones that marks the way. Build it one stone at a time.',
@@ -48,6 +49,7 @@ register({
     'set.email_confirmed': 'Подтверждён', 'set.email_unconfirmed': 'Не подтверждён', 'set.email_pending': 'Ждём подтверждения: {email}', 'set.confirm': 'Подтвердить', 'set.email_sent': 'Мы отправили код на новый адрес.',
     'set.member_since': 'С нами с {date}', 'set.owner': 'Владелец', 'set.sign_out': 'Выйти',
     'set.language': 'Язык', 'set.language_d': 'Язык интерфейса. Ответы приходят на том языке, на котором вы пишете.', 'set.theme': 'Тема', 'set.theme_d': 'Авто — как на вашем устройстве.',
+    'set.background': 'Фон чатов', 'set.background_d': 'Показывать пейзаж до первого сообщения.',
     'set.theme.auto': 'Авто', 'set.theme.light': 'Светлая', 'set.theme.dark': 'Тёмная', 'set.glass': 'Liquid Glass', 'set.glass_d': 'Полупрозрачные кнопки и панели с мягким бликом.',
     'set.perf': 'Производительность', 'set.perf_d': 'Упрощённые эффекты сохраняют плавность на слабых устройствах. «Авто» подстраивается под частоту кадров.', 'set.perf.auto': 'Авто', 'set.perf.on': 'Упрощённо', 'set.perf.off': 'Полные',
     'set.font': 'Шрифт ответов', 'set.font_d': 'Как набираются ответы ассистента. Код и таблицы всегда используют свои шрифты.', 'set.font.serif': 'С засечками', 'set.font.sans': 'Без засечек', 'set.font_sample': 'Кэрн — это стопка камней, которая отмечает путь. Складывайте её по одному камню.',
@@ -177,12 +179,14 @@ function appearanceTab() {
   const s = settings();
   const lang = segmented({ label: t('set.language'), value: s.lang, options: [{ value: 'en', label: 'English' }, { value: 'ru', label: 'Русский' }], onChange: (v) => save({ lang: v }) });
   const theme = segmented({ label: t('set.theme'), value: s.theme, options: ['auto', 'light', 'dark'].map((v) => ({ value: v, label: t(`set.theme.${v}`) })), onChange: (v) => save({ theme: v }) });
+  const background = switchEl({ checked: s.chatBackground !== false, label: t('set.background'), onChange: (v) => save({ chatBackground: v }) });
   const glass = switchEl({ checked: s.glass !== false, label: t('set.glass'), onChange: (v) => save({ glass: v }) });
   const perf = segmented({ label: t('set.perf'), value: s.perf, options: ['auto', 'on', 'off'].map((v) => ({ value: v, label: t(`set.perf.${v}`) })), onChange: (v) => save({ perf: v }) });
   const font = segmented({ label: t('set.font'), value: s.replyFont || 'serif', options: ['serif', 'sans'].map((v) => ({ value: v, label: t(`set.font.${v}`) })), onChange: (v) => save({ replyFont: v }) });
   return [
     section(null, card(row(t('set.language'), t('set.language_d'), lang), row(t('set.theme'), t('set.theme_d'), theme))),
-    section(null, card(row(t('set.glass'), t('set.glass_d'), glass, { inline: true }), row(t('set.perf'), t('set.perf_d'), perf))),
+    section(null, card(row(t('set.background'), t('set.background_d'), background, { inline: true }),
+      row(t('set.glass'), t('set.glass_d'), glass, { inline: true }), row(t('set.perf'), t('set.perf_d'), perf))),
     section(null, card(row(t('set.font'), t('set.font_d'), font), h('div', { class: 'font-sample' }, h('p', { class: 'md' }, t('set.font_sample')))))
   ];
 }
@@ -421,6 +425,8 @@ export function openSettings({ tab = 'profile' } = {}) {
   function show(id, { keepScroll = false } = {}) {
     for (const f of cleanups) { try { f(); } catch { /* ignore */ } }
     cleanups = [];
+    const ids = [...buttons.keys()];
+    const direction = Math.sign(ids.indexOf(id) - ids.indexOf(current));
     current = id;
     buttons.forEach((b, k) => b.setAttribute('aria-selected', String(k === id)));
     panel.setAttribute('aria-labelledby', `set-tab-${id}`);
@@ -428,7 +434,12 @@ export function openSettings({ tab = 'profile' } = {}) {
     const top = panel.scrollTop;
     panel.replaceChildren(...[].concat(tab_.build(cx)).filter(Boolean));
     panel.scrollTop = keepScroll ? top : 0;
-    panel.classList.remove('in'); void panel.offsetWidth; panel.classList.add('in');
+    panel.classList.remove('in');
+    if (direction) {
+      panel.style.setProperty('--shift', `${direction * 12}px`);
+      void panel.offsetWidth;
+      panel.classList.add('in');
+    }
     buttons.get(id)?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
   }
   paintNav();

@@ -66,6 +66,15 @@ describe('classify429', () => {
 });
 
 describe('route()', () => {
+  it('prefers a larger engine for deep work and retains the compact fallback', async () => {
+    const small = entry('groq', 'compact', { maxOutput: 2800 });
+    const model = chain(small, entry('google', 'large'));
+    const deep = { ...plan, effort: 'high' };
+    assert.equal((await route({ model, plan: deep, build: build() })).route.model, 'large');
+    assert.equal((await route({ model, plan, build: build() })).route.model, 'compact');
+    assert.equal((await route({ model: chain(small), plan: { ...deep, expectLong: true }, build: build() })).route.model, 'compact');
+  });
+
   it('keeps one big request from using up the prompt-token guard of the next one (tpmIn), and fails over without calling the engine', async () => {
     const model = chain(entry('google', 'guard-a', { tpmIn: 1000 }), entry('groq', 'guard-b'));
     const first = await route({ model, plan, build: build(600) });

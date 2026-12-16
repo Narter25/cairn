@@ -35,11 +35,33 @@ function chunkify(lines) {
 }
 
 /** Return `text` if it fits `maxChars`; otherwise head + the chunks that best match the query + tail. */
-export function excerpt(text, query, maxChars) {
+export function excerpt(text, query, maxChars, filename = '') {
   if (text.length <= maxChars) return { text, partial: false };
+  // Prefer the actual site of a stack frame over a high keyword count near the top.
+  const name = filename.split('/').pop().toLowerCase();
+  const refs = (query || '').matchAll(/(?:(?<![\w.-])([\w.-]+\.[a-z\d]{1,6}):|\bline\s+|строк[аеуи]?\s*|(?:^|\s)L)(\d{1,7})\b/gi);
+  let loc = 0;
+  for (const [, file, number] of refs) {
+    if (!name || !file || file.toLowerCase() === name) { loc = Number(number); break; }
+  }
+  if (loc) {
+    const lines = text.split('\n');
+    const i = loc - 1;
+    if (i >= 0 && i < lines.length) {
+      let lo = i; let hi = i; let size = lines[i].length + 90;
+      while (lo > 0 || hi + 1 < lines.length) {
+        const before = lo > 0 && (hi + 1 === lines.length || i - lo <= hi - i);
+        size += lines[before ? lo - 1 : hi + 1].length + 1;
+        if (size > maxChars) break;
+        if (before) lo--; else hi++;
+      }
+      return { text: `[Excerpt: lines ${lo + 1}–${hi + 1} of ${lines.length}]\n${clipMiddle(lines.slice(lo, hi + 1).join('\n'), Math.max(1, maxChars - 90))}`, partial: true };
+    }
+  }
+  if (maxChars < 1500 || !text.includes('\n')) return { text: clipMiddle(text, Math.max(1, maxChars - 60)), partial: true };
   const lines = text.split('\n');
   const chunks = chunkify(lines);
-  const q = terms(query || '');
+  const q = terms(query || '').slice(0, 64);
   const head = chunks[0];
   const tail = chunks.length > 1 ? chunks[chunks.length - 1] : null;
   const picked = new Set([0]);
@@ -76,20 +98,20 @@ export function excerpt(text, query, maxChars) {
     prevEnd = c.end;
   }
   if (prevEnd < lines.length - 1) parts.push(`… [lines ${prevEnd + 2}–${lines.length} not shown] …`);
-  return { text: parts.join('\n'), partial: true };
+  return { text: clipMiddle(parts.join('\n'), maxChars - 60), partial: true };
 }
 
 // ───────────── project snapshot ─────────────
 export function renderProject(project, { query = '', capTokens = 30000, touched = new Set() } = {}) {
   if (!project || project.empty) return '';
   const list = project.list();
-  const q = terms(query);
+  const q = terms(query).slice(0, 64);
   const lowerQ = (query || '').toLowerCase();
   const scored = list.map(f => {
     let s = 0;
     if (touched.has(f.path)) s += 50;
     const base = f.path.split('/').pop().toLowerCase();
-    if (lowerQ.includes(f.path.toLowerCase()) || (base.length > 3 && lowerQ.includes(base))) s += 40;
+    if (lowerQ.includes(f.path.toLowerCase()) || (base.length > 3 && lowerQ.includes(base))) s += 100;
     if (!f.binary && q.length) { const t = project.text(f.path).toLowerCase(); let hit = 0; for (const w of q) if (t.includes(w)) hit++; s += Math.min(30, (hit / q.length) * 30); }
     if (/(^|\/)(index\.html|main\.\w+|app\.\w+|package\.json|readme\.md)$/i.test(f.path)) s += 8;
     s += Math.max(0, 5 - f.lines / 200);
@@ -105,7 +127,7 @@ export function renderProject(project, { query = '', capTokens = 30000, touched 
     if (tk <= left) { shown.push(`<file path="${f.path}">\n${full}\n</file>`); left -= tk + 12; continue; }
     const allow = Math.min(left, 7000);
     if (allow > 600) {
-      const ex = excerpt(full, query, allow * 3.2);
+      const ex = excerpt(full, query, Math.floor(allow * Math.min(3.2, full.length / tk)), f.path);
       shown.push(`<file path="${f.path}" partial="true">\n${ex.text}\n</file>`); left -= estimateTokens(ex.text) + 12;
     } else hidden.push(f.path);
   }
@@ -139,59 +161,93 @@ function mergeAlternating(msgs) {
 }
 
 // ───────────── loading attachments (async part) ─────────────
-async function loadAttachment(uid, meta, { withImages }) {
-  const out = { meta, text: '', images: [] };
-  if (meta.kind === 'image' && withImages) {
-    if (meta.size <= 6 * 1024 * 1024 && !/svg/.test(meta.mime)) {
-      try { const buf = await files.readBuffer(uid, meta.id); out.images.push({ mime: /^image\/(png|jpe?g|webp|gif)$/.test(meta.mime) ? meta.mime : 'image/jpeg', b64: buf.toString('base64'), name: meta.name, at: meta.at, group: meta.group, label: meta.label }); } catch { /* missing */ }
+// Reserve memory before base64 encoding, not after loading dozens of images into RAM.
+async function loadGroup(uid, metas, budget, withImages) {
+  const selected = new Set(withImages ? chooseImages(metas.filter(m => m.kind === 'image'), MAX_IMAGES) : []);
+  const list = [];
+  for (const meta of metas) {
+    const out = { meta, text: '', images: [] };
+    list.push(out);
+    if (meta.chars && budget.chars > 0) {
+      const raw = await files.readText(uid, meta.id);
+      if (raw.length > budget.chars) out.meta = { ...meta, truncated: true };
+      out.text = clipMiddle(raw, budget.chars);
+      budget.chars -= out.text.length;
     }
-  } else if (meta.chars) out.text = await files.readText(uid, meta.id);
-  if (meta.pages?.length && withImages) {
-    for (const p of await files.pageImages(uid, meta)) { try { out.images.push({ mime: 'image/png', b64: (await fsp.readFile(p)).toString('base64'), name: `${meta.name} page` }); } catch { /* missing */ } }
+    const add = async (size, read, props) => {
+      if (!budget.count || size > 6 * 1024 * 1024 || size > budget.bytes) return;
+      const buf = await read();
+      budget.bytes -= buf.length; budget.count--;
+      out.images.push({ ...props, b64: buf.toString('base64') });
+    };
+    if (selected.has(meta) && !/svg/.test(meta.mime)) {
+      try {
+        await add(meta.size, () => files.readBuffer(uid, meta.id), {
+          mime: /^image\/(png|jpe?g|webp|gif)$/.test(meta.mime) ? meta.mime : 'image/jpeg',
+          name: meta.name, at: meta.at, group: meta.group, label: meta.label
+        });
+      } catch { /* missing */ }
+    }
+    if (withImages && meta.pages?.length) {
+      const pages = await files.pageImages(uid, meta);
+      for (const [i, path] of pages.entries()) {
+        try {
+          await add((await fsp.stat(path)).size, () => fsp.readFile(path), { mime: 'image/png', name: `${meta.name} page ${i + 1}` });
+        } catch { /* missing */ }
+      }
+    }
   }
-  return out;
+  return list;
 }
 
 /** Everything that needs disk access, resolved once per run before routing. */
-export async function prepare({ uid, current, history }) {
-  const cur = [];
-  for (const m of current) cur.push(await loadAttachment(uid, m, { withImages: true }));
+export async function prepare({ uid, current, history, followUp }) {
+  const budget = { count: MAX_IMAGES, bytes: 13 * 1024 * 1024, chars: 2_400_000 };
+  const cur = await loadGroup(uid, current, budget, true);
   const past = new Map();
-  const userMsgs = history.filter(m => m.role === 'user' && m.attachments?.length);
-  const recent = userMsgs.slice(-2);
+  const recent = history.filter(m => m.role === 'user').slice(-2).reverse();
   for (const um of recent) {
-    const list = [];
-    for (const a of um.attachments) { const meta = await files.getMeta(uid, a.id); if (meta) list.push(await loadAttachment(uid, meta, { withImages: um === recent[recent.length - 1] })); }
-    past.set(um.id, list);
+    const metas = [];
+    for (const a of um.attachments || []) { const meta = await files.getMeta(uid, a.id); if (meta) metas.push(meta); }
+    if (metas.length) past.set(um.id, await loadGroup(uid, metas, budget, followUp && um === recent[0]));
   }
   return { cur, past };
 }
 
-function attachmentBlock(a, query, maxChars, note = '') {
+function attachmentBlock(a, query, maxChars, images = []) {
   const m = a.meta;
-  const attrs = `name="${m.name}" type="${m.kind}" size="${KB(m.size)}"${m.w ? ` dimensions="${m.w}x${m.h}"` : ''}`;
-  if (m.kind === 'image') return `<attachment ${attrs}>(image provided as image input${m.note ? `; note: ${m.note}` : ''})</attachment>`;
+  const attrs = `${m.group ? `group="${m.group}" ` : ''}name="${m.name}" type="${m.kind}" size="${KB(m.size)}"${m.w ? ` dimensions="${m.w}x${m.h}"` : ''}`;
+  if (m.kind === 'image') return `<attachment ${attrs}>(${a.images.some(im => images.includes(im)) ? 'image provided as image input' : 'image unavailable or omitted for size'}${m.note ? `; note: ${m.note}` : ''})</attachment>`;
   if (m.kind === 'video') return `<attachment ${attrs}>(video file; see the sampled frames and transcript if provided)</attachment>`;
   if (!a.text) return `<attachment ${attrs}>(${m.note || 'no readable text could be extracted'})</attachment>`;
-  const ex = excerpt(a.text, query, maxChars);
+  const ex = excerpt(a.text, query, maxChars, m.name);
   const partial = ex.partial || m.truncated;
   return `<attachment ${attrs}${m.transcript ? ' transcript="true"' : ''}${partial ? ' partial="true"' : ''}>\n${ex.text}\n</attachment>`;
 }
 
 // ───────────── images ─────────────
 const MAX_IMAGES = 16;
-const fmtTime = (sec) => { const t = Math.max(0, Math.round(sec)); const h = Math.floor(t / 3600); const m = Math.floor((t % 3600) / 60); const x = t % 60; return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(x).padStart(2, '0')}`; };
+const fmtTime = (sec) => { const t = Math.max(0, Math.floor(sec)); const h = Math.floor(t / 3600); const m = Math.floor((t % 3600) / 60); const x = t % 60; return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(x).padStart(2, '0')}${sec % 1 ? sec.toFixed(1).slice(-2) : ''}`; };
 function sampleEvenly(arr, n) {
+  if (n <= 0) return [];
   if (arr.length <= n) return arr;
+  if (n === 1) return [arr[0]];
   const out = [];
   for (let i = 0; i < n; i++) out.push(arr[Math.round((i * (arr.length - 1)) / (n - 1))]);
   return out;
+}
+// Preserve standalone screenshots, then spread the remaining slots across the video timeline.
+function chooseImages(arr, n) {
+  const still = arr.filter(im => !im.group || im.at == null);
+  const frames = arr.filter(im => im.group && im.at != null);
+  const keep = new Set([...sampleEvenly(still, n), ...sampleEvenly(frames, n - still.length)]);
+  return arr.filter(im => keep.has(im));
 }
 /** A numbered list so the model can tell its image inputs apart (frames carry their timestamps). */
 function describeImages(images) {
   if (!images.length) return '';
   const lines = images.map((im, i) => (im.group && im.at != null
-    ? `Image ${i + 1}: video frame at ${fmtTime(im.at)}${im.label ? ` of "${im.label}"` : ''}`
+    ? `Image ${i + 1}: video frame at ${fmtTime(im.at)}${im.label ? ` of "${im.label.replace(/[<>"\r\n]/g, '_')}"` : ''} (group ${im.group})`
     : `Image ${i + 1}: ${im.name || 'image'}`));
   return `<images note="inputs in this order">\n${lines.join('\n')}\n</images>`;
 }
@@ -205,67 +261,75 @@ const isFrame = (a) => a.meta.kind === 'image' && !!a.meta.group && a.meta.at !=
 export function makeBuilder(ctx) {
   const { user, model, plan, tz, history, text, prep, project, searchBlock, summary, voice, extraTurns = [] } = ctx;
   const attachCount = prep.cur.length;
-  const curImages = sampleEvenly(prep.cur.flatMap(a => a.images), MAX_IMAGES);
+  const curImages = prep.cur.flatMap(a => a.images);
   const frameGroups = new Map();                       // frames of one video are announced with a single line
-  for (const a of prep.cur) if (isFrame(a)) { const g = frameGroups.get(a.meta.group) || { label: a.meta.label || a.meta.group, n: 0 }; g.n++; frameGroups.set(a.meta.group, g); }
+  for (const a of prep.cur) if (isFrame(a)) frameGroups.set(a.meta.group, (frameGroups.get(a.meta.group) || 0) + 1);
   const prevWithImages = [...history].reverse().find(m => m.role === 'user' && prep.past.get(m.id)?.some(a => a.images.length));
 
   return function build(entry) {
     const budget = entry.promptBudget || 30000;
     const cap = (f) => Math.floor(budget * f);
     const engine = `${entry.provider}/${entry.models[0]}`;
-    let system = buildSystem({ model, user, tz, engine, protocol: plan.projectMode, voice, hasSearch: !!searchBlock, hasAttachments: attachCount > 0 });
+    let system = buildSystem({ model, user, tz, engine, protocol: plan.projectMode, voice, hasSearch: !!searchBlock, hasAttachments: !!(attachCount || prep.past.size), analysis: plan.analysis });
     if (entry.reasoning === 'prompt') system += promptedReasoning(plan.effort);
 
     let userText = text.trim();
-    if (estimateTokens(userText) > cap(0.6)) userText = clipMiddle(userText, Math.floor(cap(0.6) * 3));
-    const fixed = estimateTokens(system) + estimateTokens(userText) + 40;
+    const userTokens = estimateTokens(userText);
+    if (userTokens > cap(0.6)) userText = clipMiddle(userText, Math.floor(cap(0.6) * userText.length / userTokens));
+    const turnTokens = extraTurns.reduce((n, t) => n + estimateTokens(t.content) + 6, 0);
+    const fixed = turnTokens + estimateTokens(system) + estimateTokens(userText) + 40;
     if (fixed > budget) return { skip: 'prompt is larger than this engine allows' };
     let left = budget - fixed;
 
     // images: current message first; a follow-up question may reuse the previous turn's images
     let images = curImages;
     let followUpImages = false;
-    if (!images.length && prevWithImages && userText.length < 300) { images = sampleEvenly(prep.past.get(prevWithImages.id).flatMap(a => a.images), MAX_IMAGES); followUpImages = images.length > 0; }
-    let hasImages = images.length > 0;
-    if (hasImages && !entry.vision) {
-      if (curImages.length) return { skip: 'images need a vision-capable engine' };
-      images = []; hasImages = false;
-    }
+    if (!attachCount && prevWithImages) { images = sampleEvenly(prep.past.get(prevWithImages.id).flatMap(a => a.images), MAX_IMAGES); followUpImages = images.length > 0; }
+    const reserve = 350 + 55 * (prep.cur.filter(a => !isFrame(a)).length + frameGroups.size) + (prep.cur.some(a => a.text) ? 500 : 0);
+    const slots = Math.min(MAX_IMAGES, Math.floor((left - reserve) / 760));
+    if (images.length && slots < 1) return { skip: 'no room for images' };
+    images = chooseImages(images, slots);
+    const hasImages = images.length > 0;
+    if (hasImages && !entry.vision) return { skip: 'images need a vision-capable engine' };
     const imgBytes = images.reduce((n, i) => n + i.b64.length, 0);
     if (imgBytes > 18 * 1024 * 1024) return { skip: 'images are too large for one request' };
-    left -= images.length * 700;
+    left -= images.length * 760;
     if (left < 0) return { skip: 'prompt is larger than this engine allows' };
 
     // search results
     let extra = '';
     if (searchBlock) {
       const t = estimateTokens(searchBlock);
-      const allow = Math.min(cap(0.25), left);
+      const allow = Math.min(cap(0.25), Math.floor(left * (attachCount ? 0.45 : 1)));
       extra += `\n\n${t <= allow ? searchBlock : clipMiddle(searchBlock, Math.floor(allow * 3.2)) + '\n</web_results>'}`;
       left -= Math.min(t, allow);
     }
     // current attachments
     const blocks = [];
     if (attachCount) {
-      const per = Math.max(1500, Math.floor(Math.min(cap(0.45), left * 0.7) / attachCount));
-      for (const a of prep.cur) {
-        if (isFrame(a)) continue;                      // announced by the group line below
-        const b = attachmentBlock(a, userText, per * 3.2); blocks.push(b); left -= estimateTokens(b);
+      const inputs = prep.cur.filter(a => !isFrame(a));
+      const per = Math.max(60, Math.floor((Math.min(cap(0.45), left * 0.7) - inputs.length * 55) / Math.max(1, inputs.filter(a => a.text).length)));
+      for (const a of inputs) {
+        const charsPerToken = a.text ? Math.min(3.2, a.text.length / estimateTokens(a.text)) : 3;
+        const b = attachmentBlock(a, userText, Math.floor(per * charsPerToken), images);
+        blocks.push(b); left -= estimateTokens(b);
       }
-      for (const g of frameGroups.values()) blocks.push(`<attachment name="${g.label}" type="video" frames="${g.n}">(${g.n} frames sampled from this video are provided as image inputs in chronological order${images.length < g.n ? '; some were left out to fit the limits' : ''})</attachment>`);
-      left = Math.max(left, Math.floor(budget * 0.12));
+      for (const [id, n] of frameGroups) {
+        const count = images.filter(im => im.group === id).length;
+        const b = `<attachment group="${id}" type="video">(${count} of ${n} sampled frames included. Only the indexed frames are visible.)</attachment>`;
+        blocks.push(b); left -= estimateTokens(b);
+      }
     }
     // project snapshot
     let projectBlock = '';
-    if (project && !project.empty) {
-      projectBlock = renderProject(project, { query: userText, capTokens: Math.max(1200, Math.min(cap(0.4), left - Math.floor(budget * 0.12))), touched: touchedPaths(project) });
+    if (project && !project.empty && left > 800) {
+      projectBlock = renderProject(project, { query: userText, capTokens: Math.max(600, Math.min(cap(0.4), left - Math.floor(budget * 0.12))), touched: touchedPaths(project) });
       left -= estimateTokens(projectBlock);
     }
     // history (newest first until the budget is used)
     const hist = [];
     let used = 0;
-    const histBudget = Math.max(Math.floor(budget * 0.12), left);
+    const histBudget = Math.max(0, left - (history.length ? 95 : 0));
     let dropped = false;
     for (let i = history.length - 1; i >= 0; i--) {
       const m = history[i];
@@ -281,15 +345,19 @@ export function makeBuilder(ctx) {
       }
       if (!body.trim()) continue;
       const t = estimateTokens(body) + 6;
-      if (used + t > histBudget && hist.length >= 2) { dropped = true; break; }
-      if (t > histBudget) body = clipMiddle(body, Math.floor(histBudget * 3));
+      if (used + 80 > histBudget || (used + t > histBudget && hist.length >= 2)) { dropped = true; break; }
+      if (used + t > histBudget) body = clipMiddle(body, Math.floor((histBudget - used - 50) * body.length / t));
       hist.unshift({ role: m.role === 'assistant' ? 'assistant' : 'user', content: body });
-      used += t;
+      used += estimateTokens(body) + 6;
     }
     if (hist.length < history.filter(m => m.text || m.attachments?.length).length) dropped = true;
     let sys = system + extra;
     if (projectBlock) sys += `\n\n${projectBlock}`;
-    if (dropped) sys += `\n\n<earlier_conversation>\n${summary ? `Summary of the earlier part of this conversation (older messages are no longer shown):\n${summary}` : 'Older messages of this conversation are not shown here because of length limits. If something important seems missing, ask the user.'}\n</earlier_conversation>`;
+    if (dropped && histBudget > 0) {
+      const available = Math.max(0, histBudget - used);
+      const digest = summary && available > 100 ? clipMiddle(summary, Math.floor(available * summary.length / estimateTokens(summary))) : '';
+      sys += `\n\n<earlier_conversation>\n${digest ? `Summary of the earlier part of this conversation (older messages are no longer shown):\n${digest}` : 'Older messages of this conversation are not shown here because of length limits. If something important seems missing, ask the user.'}\n</earlier_conversation>`;
+    }
 
     const lead = followUpImages ? '(The images below are from the previous message.)\n' : '';
     const body = [blocks.join('\n\n'), describeImages(images), userText || (attachCount ? '(The user attached files without a message. Briefly say what they are and what you can do with them.)' : '')].filter(Boolean).join('\n\n');
@@ -298,7 +366,7 @@ export function makeBuilder(ctx) {
       : lead + body;
     const extra2 = extraTurns.map(t => ({ role: t.role, content: t.content }));
     const messages = [{ role: 'system', content: sys }, ...mergeAlternating(hist), { role: 'user', content }, ...extra2];
-    const tokens = estimateTokens(sys) + used + estimateTokens(body) + images.length * 700 + extra2.reduce((n, t) => n + estimateTokens(t.content) + 6, 0);
+    const tokens = estimateTokens(sys) + used + estimateTokens(body) + images.length * 700 + turnTokens;
     return { messages, tokens, hasImages };
   };
 }

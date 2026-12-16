@@ -43,14 +43,15 @@ const deleteHooks = [];
 export const onUserDeleted = (fn) => deleteHooks.push(fn);
 
 export const DEFAULT_SETTINGS = {
-  lang: 'en', theme: 'auto', glass: true, voiceId: null, voiceName: null, voiceSpeed: 1,
-  notifyPush: true, notifySound: true, model: 'quartz-1.5', effort: 'auto', autoSearch: true,
+  lang: 'en', theme: 'auto', glass: true, chatBackground: true, voiceId: null, voiceName: null, voiceSpeed: 1,
+  notifyPush: true, notifySound: true, model: 'quartz-1.6', effort: 'auto', autoSearch: true,
   perf: 'auto', voiceAutoSend: true, enterSends: 'auto', replyFont: 'serif'
 };
 const SETTING_RULES = {
   lang: (v) => ['en', 'ru'].includes(v),
   theme: (v) => ['auto', 'light', 'dark'].includes(v),
   glass: (v) => typeof v === 'boolean',
+  chatBackground: (v) => typeof v === 'boolean',
   voiceId: (v) => v === null || (typeof v === 'string' && /^[A-Za-z0-9_-]{4,80}$/.test(v)),
   voiceName: (v) => v === null || (typeof v === 'string' && v.length <= 80),
   voiceSpeed: (v) => typeof v === 'number' && v >= 0.6 && v <= 1.6,

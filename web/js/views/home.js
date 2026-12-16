@@ -36,10 +36,15 @@ export function mountHome(slot) {
   const stopWaiting = () => { if (waiting) { waiting = false; paint(); } };
   const giveUp = setTimeout(stopWaiting, 1500);
   const composer = createComposer({
-    chatId: null, getChat: () => null, onSend: (payload) => startNewChat(payload), onStop() {}, isRunning: () => false, autofocus: true
+    chatId: null, getChat: () => null, onStop() {}, isRunning: () => false, autofocus: true,
+    async onSend(payload) {
+      root.classList.add('sending');
+      try { await startNewChat(payload); }
+      finally { root.classList.remove('sending'); }
+    }
   });
   const root = h('section', { class: 'home' },
-    h('div', { class: 'home-hero' }, logo({ size: 44, animated: true }), greet),
+    h('div', { class: 'home-hero' }, logo({ size: 51, animated: true }), greet),
     h('div', { class: 'home-composer' }, composer.el));
   slot.replaceChildren(root);
   paint();

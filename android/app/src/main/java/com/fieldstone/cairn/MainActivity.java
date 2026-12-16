@@ -36,6 +36,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.AlarmClock;
 import android.provider.Settings;
 import android.text.InputType;
 import android.util.TypedValue;
@@ -1016,6 +1017,10 @@ public class MainActivity extends Activity {
 
         @Override
         public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, final JsPromptResult result) {
+            if (message != null && message.startsWith(DeviceAction.PREFIX)) {
+                confirmDeviceAction(view, url, message, result);
+                return true;
+            }
             final EditText field = new EditText(MainActivity.this);
             field.setText(defaultValue);
             new AlertDialog.Builder(MainActivity.this)
@@ -1027,6 +1032,79 @@ public class MainActivity extends Activity {
                     .show();
             return true;
         }
+    }
+
+    private boolean allowDeviceAction(WebView view, String source) {
+        return view == web && foreground && !pageFailed && panel.getVisibility() == View.GONE
+                && DeviceAction.trusted(serverUrl, view.getUrl(), source);
+    }
+
+    /** The page supplies a command, never the confirmation text, an intent name, a URI or arbitrary extras. */
+    private void confirmDeviceAction(WebView view, String source, String message, JsPromptResult result) {
+        DeviceAction action = DeviceAction.parse(message);
+        if (action == null || !allowDeviceAction(view, source)) {
+            result.confirm("failed");
+            return;
+        }
+        final Intent intent;
+        final String question;
+        int n = action.value;
+        switch (action.kind) {
+            case ALARM:
+                intent = new Intent(AlarmClock.ACTION_SET_ALARM)
+                        .putExtra(AlarmClock.EXTRA_HOUR, n / 60).putExtra(AlarmClock.EXTRA_MINUTES, n % 60)
+                        .putExtra(AlarmClock.EXTRA_SKIP_UI, false);
+                question = getString(R.string.device_alarm, String.format(Locale.ROOT, "%02d:%02d", n / 60, n % 60));
+                break;
+            case TIMER:
+                intent = new Intent(AlarmClock.ACTION_SET_TIMER)
+                        .putExtra(AlarmClock.EXTRA_LENGTH, n).putExtra(AlarmClock.EXTRA_SKIP_UI, false);
+                question = getString(R.string.device_timer, String.format(Locale.ROOT, "%02d:%02d:%02d", n / 3600, n / 60 % 60, n % 60));
+                break;
+            case ALARMS:
+                intent = new Intent(AlarmClock.ACTION_SHOW_ALARMS);
+                question = getString(R.string.device_alarms);
+                break;
+            case WIFI:
+                intent = new Intent(Settings.ACTION_WIFI_SETTINGS);
+                question = getString(R.string.device_wifi);
+                break;
+            case BLUETOOTH:
+                intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+                question = getString(R.string.device_bluetooth);
+                break;
+            case SOUND:
+                intent = new Intent(Settings.ACTION_SOUND_SETTINGS);
+                question = getString(R.string.device_sound);
+                break;
+            case DISPLAY:
+                intent = new Intent(Settings.ACTION_DISPLAY_SETTINGS);
+                question = getString(R.string.device_display);
+                break;
+            case BATTERY:
+                intent = new Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS);
+                question = getString(R.string.device_battery);
+                break;
+            default:
+                result.confirm("failed");
+                return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.app_name)
+                .setMessage(question)
+                .setPositiveButton(R.string.device_open, (dialog, which) -> {
+                    if (!allowDeviceAction(view, source)) { result.confirm("failed"); return; }
+                    try {
+                        startActivity(intent);
+                    } catch (ActivityNotFoundException | SecurityException unavailable) {
+                        result.confirm("failed");
+                        return;
+                    }
+                    result.confirm("opened");
+                })
+                .setNegativeButton(R.string.cancel, (dialog, which) -> result.confirm("cancelled"))
+                .setOnCancelListener(dialog -> result.confirm("cancelled"))
+                .show();
     }
 
     // ───────────────────────────── system bars ─────────────────────────────

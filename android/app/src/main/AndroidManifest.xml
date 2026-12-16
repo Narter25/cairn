@@ -4,6 +4,8 @@
     <!-- The app talks to one thing only: the Cairn server (HTTPS). The microphone is for voice messages and live voice chat.
          No location, no contacts, no storage permissions: files are picked and saved through the system file dialogs. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Hand off a confirmed alarm or timer to the system Clock app. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- "Reply ready" notifications while the app is in the background. Android 13+ asks once, when the person turns them on. -->

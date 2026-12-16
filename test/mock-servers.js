@@ -178,7 +178,7 @@ export function startMocks(port = 9100) {
         return send(200, { object: 'list', data: [...ids].map(id => ({ id: mm[1] === 'google' ? `models/${id}` : id, object: 'model' })) });
       }
 
-      if (url.pathname === '/groq/audio/transcriptions' && req.method === 'POST') { await readBody(req); return send(200, { text: 'This is a mock transcription.', language: 'en' }); }
+      if (url.pathname === '/groq/audio/transcriptions' && req.method === 'POST') { await readBody(req); return send(200, { text: 'This is a mock transcription.', language: 'en', segments: [{ start: 5.2, text: 'This is a mock transcription.' }] }); }
 
       // Fish Audio
       if (url.pathname === '/fish/v1/tts' && req.method === 'POST') {

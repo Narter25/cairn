@@ -1,8 +1,10 @@
-// The input: auto-growing textarea, attachments, model + effort bar above it, voice message / live voice, send / stop.
+// The input: auto-growing textarea, attachments, inline model + effort picker, voice message / live voice, send / stop.
 // onSend(payload) may return a promise: the text and files are cleared only when it resolves (a rejection keeps them).
-import { h, icon, iconButton, openMenu, autosize, debounce, isTouch, store } from '../ui.js';
+import { h, icon, iconButton, openMenu, autosize, debounce, isTouch, store, toast } from '../ui.js';
 import { register, t, onLang, fmtDuration } from '../i18n.js';
 import { S, on, setting, quotaView, modelById, currentModelId, currentEffort } from '../state.js';
+import { parseCommand } from '../commands.js';
+import { runCommand } from '../timers.js';
 import { createModelPicker } from './models.js';
 import { createAttachments, installDropZone } from '../attachments.js';
 import { startVoiceMessage, openLiveVoice } from '../voice.js';
@@ -23,7 +25,8 @@ register({
 const enterSends = () => { const v = setting('enterSends'); return v === 'on' || (v !== 'off' && !isTouch()); };
 
 export function createComposer({ chatId = null, getChat, onSend, onStop, isRunning, placeholder, autofocus = false, dropTarget } = {}) {
-  const draftKey = `cairn.draft.${chatId || 'home'}`;
+  // Chat IDs already identify their owner. A new chat used to share one draft across accounts.
+  const draftKey = `cairn.draft.${chatId || `home.${S.user.id}`}`;
   let sel = null;                       // { model, effort } once the person picked something in this composer
   let reason = null;                    // external "can't send" text (setDisabled)
   let sending = false; let rec = null; let live = null;
@@ -42,26 +45,26 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
   const micBtn = iconButton('mic', { cls: 'cmp-btn cmp-mic', onclick: () => startRec() });
   const liveBtn = iconButton('waveform', { cls: 'cmp-btn cmp-live', onclick: () => startLive() });
   const sendBtn = h('button', { type: 'button', class: 'cmp-send', tabindex: '-1', 'aria-hidden': 'true', onclick: () => (isRunning?.() ? onStop?.() : submit()) });
-  // Empty input: voice message + voice conversation sit at the right edge. Once there is something to send they slide left
-  // (CSS transform on .cmp-voice) and the send button blooms in where they were.
+  // The send action takes the place of live voice, leaving enough room for the model picker.
   const right = h('div', { class: 'cmp-right', dataset: { send: 'off' } }, h('div', { class: 'cmp-voice' }, micBtn, liveBtn), sendBtn);
-  const card = h('div', { class: 'cmp-card' }, att.el, ta, recHost, h('div', { class: 'cmp-bar' }, attachBtn, right));
-  const el = h('div', { class: 'composer' }, h('div', { class: 'cmp-top' }, picker.el), card, note);
-  installDropZone(dropTarget || el, att);
+  const card = h('div', { class: 'cmp-card' }, att.el, ta, recHost, h('div', { class: 'cmp-bar' }, attachBtn, picker.el, right));
+  const el = h('div', { class: 'composer' }, card, note);
+  const removeDropZone = installDropZone(dropTarget || el, att);
 
   // ───── state painting ─────
   const limit = () => { const { model } = selection(); const q = model ? quotaView(model) : null; return q?.blocked ? { model, q } : null; };
-  const canSend = () => !!(ta.value.trim() || att.ids().length) && !att.busy() && !limit() && !reason && !sending;
+  const canSend = () => !!(ta.value.trim() || att.ids().length) && !att.busy() && (!limit() || (!att.items().length && parseCommand(ta.value.trim()))) && !reason && !sending;
   function paintSend() {
     const running = !!isRunning?.();
     const show = running || !!(ta.value.trim() || att.ids().length);
     right.dataset.send = show ? 'on' : 'off';
+    liveBtn.hidden = show;
     sendBtn.tabIndex = show ? 0 : -1; sendBtn.setAttribute('aria-hidden', String(!show));
     const mode = running ? 'stop' : 'send';
     if (sendBtn.dataset.mode !== mode) {
       sendBtn.dataset.mode = mode;
       sendBtn.classList.toggle('running', running);
-      sendBtn.replaceChildren(icon(running ? 'stop' : 'send', { size: 20 }));
+      sendBtn.replaceChildren(icon(running ? 'stop' : 'arrow-up', { size: 21 }));
       const label = t(running ? 'common.stop' : 'common.send');
       sendBtn.title = label; sendBtn.setAttribute('aria-label', label);
     }
@@ -101,7 +104,16 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
   async function submit({ text, voice = false } = {}) {
     const value = (text ?? ta.value).trim();
     const ids = att.ids();
-    if ((!value && !ids.length) || sending || isRunning?.() || att.busy() || limit() || reason) return;
+    if ((!value && !ids.length) || sending || isRunning?.() || att.busy() || reason) return;
+    if (!att.items().length) {
+      const result = runCommand(value);
+      if (result !== null) {
+        if (result) toast(result, { ms: 4600 });
+        if (text === undefined) { setText(''); saveDraft.cancel(); store.del(draftKey); }
+        return;
+      }
+    }
+    if (limit()) return;
     sending = true; paintSend();
     const { model, effort } = selection();
     try {
@@ -158,7 +170,7 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
       saveDraft.cancel(); if (ta.value.trim()) store.set(draftKey, ta.value);
       try { rec?.cancel(); } catch { /* ignore */ }
       try { live?.close(); } catch { /* ignore */ }
-      offs.forEach(f => f()); picker.destroy(); att.destroy(); el.remove();
+      offs.forEach(f => f()); picker.destroy(); removeDropZone(); att.destroy(); el.remove();
     }
   };
 }

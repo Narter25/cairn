@@ -1,5 +1,5 @@
 // LLM router. Every engine speaks the OpenAI-compatible /chat/completions protocol, so one adapter
-// serves all providers. A model (Opal 1.5, Quartz 1.5, …) is an ordered chain of engines; the router
+// serves all providers. A model (Opal 1.6, Quartz 1.6, …) is an ordered chain of engines; the router
 // picks the first healthy one that fits the request and fails over on quota/overload/hang-ups.
 import { cfg, providers, providerKeys, providerBase, redact } from '../config.js';
 import { estimateTokens } from './text.js';
@@ -276,14 +276,17 @@ const nap = (ms, signal) => new Promise((resolve) => {
 
 /** One walk down the chain. Returns the finished reply, or null (with `failures` filled in) when no engine worked. */
 async function walkChain({ model, plan, build, signal, hooks, failures, t0 }) {
-  for (const entry of model.chain) {
+  // Prefer room for reasoning and source files without losing the last configured fallback.
+  const detailed = plan.expectLong || ['high', 'max'].includes(plan.effort);
+  const compact = e => Number(!!e.tpm || (e.maxOutput || Infinity) < 6000 || (e.promptBudget || 30000) < 12000);
+  const chain = detailed ? [...model.chain].sort((a, b) => compact(a) - compact(b)) : model.chain;
+  for (const entry of chain) {
     const prov = providers[entry.provider];
     if (!prov) continue;
     const keys = providerKeys(entry.provider);
     if (!keys.length) { failures.push({ provider: entry.provider, kind: 'nokey', message: `${prov.keyEnv} is not set` }); continue; }
     if (until(provCool, entry.provider) > now()) { failures.push({ provider: entry.provider, kind: 'cooling', message: 'provider unavailable', wait: until(provCool, entry.provider) - now() }); continue; }
     if (plan.needsVision && !entry.vision) continue;
-    if (plan.expectLong && (entry.tpm || (entry.maxOutput && entry.maxOutput < 6000))) continue;
     for (const modelId of entry.models) {
       const k = `${entry.provider}|${modelId}`;
       if (until(cool, k) > now()) { failures.push({ provider: entry.provider, model: modelId, kind: 'cooling', message: 'cooling down', wait: until(cool, k) - now() }); continue; }

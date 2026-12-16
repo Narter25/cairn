@@ -63,4 +63,14 @@
     <string name="hint_try_later">Повторіть за хвилину.</string>
     <string name="hint_send_details">Якщо повторюється, скопіюйте подробиці та надішліть власнику сервера.</string>
     <string name="hint_webview_missing">Увімкніть Android System WebView у налаштуваннях застосунків або встановіть його з Google Play.</string>
+
+    <string name="device_open">Відкрити</string>
+    <string name="device_alarm">Відкрити «Годинник», щоб установити будильник на %1$s?</string>
+    <string name="device_timer">Відкрити «Годинник», щоб запустити таймер на %1$s?</string>
+    <string name="device_alarms">Показати будильники в застосунку «Годинник»?</string>
+    <string name="device_wifi">Відкрити налаштування Wi-Fi?</string>
+    <string name="device_bluetooth">Відкрити налаштування Bluetooth?</string>
+    <string name="device_sound">Відкрити налаштування звуку?</string>
+    <string name="device_display">Відкрити налаштування екрана?</string>
+    <string name="device_battery">Відкрити налаштування енергоощадження?</string>
 </resources>

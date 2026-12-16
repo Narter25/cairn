@@ -41,7 +41,7 @@
   /* the bar already clears the system navigation bar, so what sits above it must not clear it a second time */
   .shell-content { --safe-b: 0px; }
   /* toasts and the update pill float above the bar instead of covering it */
-  html.has-tabbar:not(.kb-open):not(.modal-open) .toast-host { bottom: calc(74px + var(--safe-b)); }
+  html.has-tabbar:not(.modal-open) .toast-host { bottom: auto; top: calc(58px + var(--safe-t)); }
   html.has-tabbar:not(.kb-open) .update-pill { bottom: calc(142px + var(--safe-b)); }
 }
 
@@ -71,10 +71,11 @@
 .art-empty b { font-size: 16px; font-weight: 620; }
 .art-empty-ico { display: grid; place-items: center; width: 56px; height: 56px; margin-bottom: 8px; border-radius: 50%; color: var(--accent-text); background: var(--accent-soft); }
 
-/* ── a new screen enters from the side its tab lies on ── js/main.js sets data-enter="fwd|back" on .shell-content and has already removed
+/* ── a new screen enters from the side its tab lies on ── js/main.js sets data-enter="fwd|back|chat" on .shell-content and has already removed
    the old screen, so only one thing moves: 14px and a fade. A chat moves its column, not the section itself, because a transform on the
    section would turn it into the containing block of the project panel's fixed overlay. */
 @keyframes enter { from { opacity: 0; transform: translateX(var(--enter-x, 0px)); } }
+.shell-content[data-enter="chat"] { --enter-x: 0px; } /* Switching conversations keeps the composer in place. */
 .shell-content[data-enter="fwd"] { --enter-x: 14px; }
 .shell-content[data-enter="back"] { --enter-x: -14px; }
 .shell-content[data-enter] > .home, .shell-content[data-enter] > .artifacts, .shell-content[data-enter] > .chat > .chat-main { animation: enter var(--dur-2) var(--ease); }

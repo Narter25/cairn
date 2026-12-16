@@ -347,7 +347,7 @@ async function analyze(uid, meta, file, { transcribe, lang }) {
       if (transcribe !== false && voice.asrAvailable()) {
         if (meta.size > 24 * 1024 * 1024) meta.note = 'Audio is too long to transcribe (limit about 24 MB).';
         else {
-          try { const r = await voice.transcribe(buf, { mime: meta.mime, name: meta.name, lang }); text = r.text; meta.transcript = true; }
+          try { const r = await voice.transcribe(buf, { mime: meta.mime, name: meta.name, lang, timed: true }); text = r.text; meta.transcript = !!text; }
           catch (e) { meta.note = `Transcription failed: ${e.message}`; }
         }
       } else if (!voice.asrAvailable()) meta.note = 'Speech recognition is not configured on this server, so this audio cannot be transcribed.';

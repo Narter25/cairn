@@ -5,19 +5,19 @@
     "tagline": { "en": "Build it stone by stone.", "ru": "Шаг за шагом, камень за камнем." }
   },
   "windowHours": 5,
-  "defaultModel": "quartz-1.5",
+  "defaultModel": "quartz-1.6",
   "models": [
     {
-      "id": "opal-1.5",
+      "id": "opal-1.6",
       "family": "opal",
       "name": "Opal",
-      "version": "1.5",
+      "version": "1.6",
       "tier": 1,
       "mohs": "5.5–6.5",
       "tagline": { "en": "Fast and light, for everyday use", "ru": "Быстрая и лёгкая, на каждый день" },
       "about": {
-        "en": "Quick answers, short edits, translation, summaries and questions about images. Version 1.5 stays steady under load: it waits out short rate limits and falls back between engines.",
-        "ru": "Быстрые ответы, небольшие правки, переводы, конспекты и вопросы по изображениям. Версия 1.5 устойчивее под нагрузкой: пережидает короткие лимиты и переключается между движками."
+        "en": "Quick replies, short edits, summaries and translations. Ask about an image or extract the main points of a document.",
+        "ru": "Быстрые ответы, короткие правки, конспекты и перевод. Поможет разобраться в изображении или выделить главное в документе."
       },
       "limit": 100,
       "efforts": ["auto", "low", "medium"],
@@ -33,16 +33,16 @@
       ]
     },
     {
-      "id": "quartz-1.5",
+      "id": "quartz-1.6",
       "family": "quartz",
       "name": "Quartz",
-      "version": "1.5",
+      "version": "1.6",
       "tier": 2,
       "mohs": "7",
       "tagline": { "en": "Balanced: the all-rounder", "ru": "Сбалансированная, на все случаи" },
       "about": {
-        "en": "Everyday coding, writing and analysis. The default choice for most tasks. Version 1.5 switches between engines more smoothly when one is busy.",
-        "ru": "Повседневное программирование, тексты и анализ. Лучший выбор для большинства задач. Версия 1.5 плавнее переключается между движками, когда один из них занят."
+        "en": "Everyday coding, writing and analysis. Automatically adjusts the reasoning effort to the task and uses context from your conversation.",
+        "ru": "Для повседневных задач, текстов и программирования. Учитывает контекст диалога и подбирает глубину анализа под задачу."
       },
       "limit": 60,
       "efforts": ["auto", "low", "medium", "high"],
@@ -59,16 +59,16 @@
       ]
     },
     {
-      "id": "topaz-1.5",
+      "id": "topaz-1.6",
       "family": "topaz",
       "name": "Topaz",
-      "version": "1.5",
+      "version": "1.6",
       "tier": 3,
       "mohs": "8",
       "tagline": { "en": "Deep coding and long projects", "ru": "Глубокое программирование и большие проекты" },
       "about": {
-        "en": "Built for software: multi-file projects, refactoring, debugging and large source files. Version 1.5 adds Gemini 4 Hydrogen to the engines.",
-        "ru": "Создана для разработки: многофайловые проекты, рефакторинг, отладка и большие исходники. В версии 1.5 к движкам добавлена Gemini 4 Hydrogen."
+        "en": "For multi-file projects, refactoring and debugging. Connects error reports to the relevant code and suggests checks for a fix.",
+        "ru": "Для многофайловых проектов, рефакторинга и отладки. Сопоставляет сообщения об ошибках с кодом и предлагает способы проверить исправление."
       },
       "limit": 30,
       "efforts": ["auto", "low", "medium", "high"],
@@ -85,16 +85,16 @@
       ]
     },
     {
-      "id": "sapphire-1.5",
+      "id": "sapphire-1.6",
       "family": "sapphire",
       "name": "Sapphire",
-      "version": "1.5",
+      "version": "1.6",
       "tier": 4,
       "mohs": "9",
       "tagline": { "en": "Flagship: the deepest reasoning", "ru": "Флагман: самые глубокие рассуждения" },
       "about": {
-        "en": "For the hardest problems: architecture, tricky bugs, long analysis. Fewer messages per window. Version 1.5 starts with Gemini 4 Hydrogen.",
-        "ru": "Для самых сложных задач: архитектура, коварные баги, длинный анализ. Меньше сообщений за период. Версия 1.5 начинает с Gemini 4 Hydrogen."
+        "en": "For complex problems and architecture decisions. Examines assumptions, compares approaches and checks edge cases. Fewer messages per window.",
+        "ru": "Для сложных задач и выбора архитектуры. Проверяет допущения, сравнивает подходы и разбирает крайние случаи. Лимит сообщений ниже."
       },
       "limit": 12,
       "efforts": ["auto", "medium", "high", "max"],

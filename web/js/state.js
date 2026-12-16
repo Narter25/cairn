@@ -23,7 +23,7 @@ export const S = {
   app: { version: '', assistant: 'Cairn', company: 'Fieldstone Labs', tagline: '' },
   user: null,                 // public user (see docs/API.md) or null when signed out
   models: [],                 // [{ id, family, name, version, label, tier, mohs, tagline, about, efforts, defaultEffort, limit, vision, configured }]
-  defaultModel: 'quartz-1.5',
+  defaultModel: 'quartz-1.6',
   windowHours: 5,
   quota: {},                  // modelId → { model, limit, used, remaining, resetsAt, windowMs }
   features: { tts: false, asr: false, mail: false, registration: true, minAge: 13, maxUploadMb: 25, push: true },
@@ -40,8 +40,8 @@ export const S = {
 };
 
 export const DEFAULT_SETTINGS = {
-  lang: 'en', theme: 'auto', glass: true, voiceId: null, voiceName: null, voiceSpeed: 1, notifyPush: true, notifySound: true,
-  model: 'quartz-1.5', effort: 'auto', autoSearch: true, perf: 'auto', voiceAutoSend: true, enterSends: 'auto', replyFont: 'serif'
+  lang: 'en', theme: 'auto', glass: true, chatBackground: true, voiceId: null, voiceName: null, voiceSpeed: 1, notifyPush: true, notifySound: true,
+  model: 'quartz-1.6', effort: 'auto', autoSearch: true, perf: 'auto', voiceAutoSend: true, enterSends: 'auto', replyFont: 'serif'
 };
 
 export const settings = () => ({ ...DEFAULT_SETTINGS, ...(S.user?.settings || {}) });
@@ -68,6 +68,7 @@ export function applyAppearance() {
   const s = S.user ? settings() : { ...DEFAULT_SETTINGS, lang: store.get('cairn.lang', 'en'), theme: store.get('cairn.theme', 'auto'), glass: store.get('cairn.glass', true), perf: store.get('cairn.perf', 'auto'), replyFont: store.get('cairn.font', 'serif') };
   if (S.user) { store.set('cairn.lang', s.lang); store.set('cairn.theme', s.theme); store.set('cairn.glass', s.glass); store.set('cairn.perf', s.perf); store.set('cairn.font', s.replyFont); }
   if (s.theme === 'light' || s.theme === 'dark') root.dataset.theme = s.theme; else delete root.dataset.theme;
+  root.dataset.chatBackground = s.chatBackground === false ? 'off' : 'on';
   root.dataset.glass = s.glass === false ? 'off' : 'on';
   if (s.replyFont === 'sans') root.dataset.font = 'sans'; else delete root.dataset.font;
   if (s.perf === 'on' || (s.perf === 'auto' && lowEndDevice())) root.dataset.perf = 'low'; else delete root.dataset.perf;
@@ -154,7 +155,10 @@ export function updateSettings(patch) {
 
 // ───────────── models and quota ─────────────
 export const modelById = (id) => S.models.find(m => m.id === id) || null;
-export const modelLabel = (id) => modelById(id)?.label || id || '';
+export function modelLabel(id) {
+  const old = /^(opal|quartz|topaz|sapphire)-1\.5$/.exec(id);
+  return modelById(id)?.label || (old ? old[1][0].toUpperCase() + old[1].slice(1) + ' 1.5' : id || '');
+}
 /** A model that needs a paid plan this account has not got (always false while the server has no payment bot). */
 export const modelLocked = (m) => Boolean(m && S.billing?.enabled && S.billing.locked?.[m.family || m.id]);
 /** The cheapest plan that opens a model family, or null. */
@@ -174,7 +178,12 @@ export function quotaView(modelId, now = Date.now()) {
 /** The model for the next message: the chat's own, else the user's default. */
 export function currentModelId(chat) {
   const id = chat?.model || settings().model || S.defaultModel;
-  return modelById(id) ? id : (modelById(S.defaultModel) ? S.defaultModel : S.models[0]?.id);
+  if (modelById(id)) return id;
+  // Old chats and saved preferences follow the family when its version is retired.
+  const family = id?.replace(/-[\d.]+$/, '');
+  const active = S.models.filter(m => m.family === family)
+    .sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }))[0];
+  return active?.id || (modelById(S.defaultModel) ? S.defaultModel : S.models[0]?.id);
 }
 export function currentEffort(modelId, chat) {
   const m = modelById(modelId);

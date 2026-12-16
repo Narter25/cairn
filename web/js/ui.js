@@ -239,6 +239,28 @@ function leave(layer) {
   timer = setTimeout(done, 280);
 }
 
+// A downward swipe on the grip can dismiss a sheet without taking gestures from its scrollable content.
+export function sheetGrip(close) {
+  const grip = h('div', { class: 'sheet-grip', 'aria-hidden': 'true' });
+  let start;
+  grip.onpointerdown = e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    start = e.clientY;
+    grip.setPointerCapture(e.pointerId);
+  };
+  grip.onpointerup = e => {
+    if (e.isPrimary && grip.hasPointerCapture(e.pointerId) && e.clientY - start >= 44) close();
+  };
+  return grip;
+}
+
+export function dismissPopover(layer, trigger) {
+  const restoreFocus = layer.contains(document.activeElement);
+  leave(layer);
+  trigger.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) trigger.focus({ preventScroll: true });
+}
+
 export function openMenu(anchor, items, { align = 'start', minWidth } = {}) {
   const layer = h('div', { class: 'menu-layer' });
   const menu = h('div', { class: 'menu', role: 'menu', tabindex: '-1' });
@@ -298,6 +320,7 @@ export function openModal({ title = '', content, footer, size = '', dismissable 
   const body = h('div', { class: 'modal-body' }, content);
   const foot = footer ? h('div', { class: 'modal-foot' }, footer) : null;
   const modal = h('div', { class: `modal ${size}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('div', { class: 'modal-head' }, titleEl, closeBtn), body, foot);
+  if (dismissable) modal.prepend(sheetGrip(() => close()));
   const backdrop = h('div', { class: 'modal-backdrop' }, modal);
   overlayClose.set(backdrop, dismissable ? () => close() : null);
   let closed = false;

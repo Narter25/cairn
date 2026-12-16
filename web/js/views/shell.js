@@ -6,6 +6,7 @@ import { api, urls } from '../api.js';
 import { logo } from '../logo.js';
 import { openSettings } from './settings.js';
 import { openVerifyEmail } from './auth.js';
+import { mountTimers } from '../timers.js';
 import { createTabbar } from './tabbar.js';
 
 register({
@@ -28,7 +29,7 @@ register({
     'shell.greet_night_1': 'A quiet night — good for focus', 'shell.greet_night_2': 'Hello, {name}. The night is yours', 'shell.greet_night_3': 'Late hours, clear head, {name}',
     'shell.greet_night_4': 'Night shift, {name}? Step by step', 'shell.greet_night_5': 'The world is quiet, {name}', 'shell.greet_night_6': 'Calm hours, {name} — take your time',
     'shell.greet_weekend_1': 'Happy weekend, {name}', 'shell.greet_weekend_2': 'A weekend project, {name}?', 'shell.greet_weekend_3': 'No rush today, {name}',
-    'shell.greet_first': 'Welcome, {name}. Let’s start with the first stone'
+    'shell.greet_first': 'Welcome, {name}'
   },
   ru: {
     'shell.menu': 'Меню', 'shell.chats': 'Чаты', 'shell.search': 'Поиск по чатам', 'shell.no_chats': 'Чатов пока нет', 'shell.no_chats_hint': 'Здесь будут храниться ваши разговоры.', 'shell.no_match_hint': 'Попробуйте другое слово.',
@@ -37,7 +38,7 @@ register({
     'shell.share_title': 'Поделиться чатом', 'shell.share_text': 'Любой, у кого есть эта ссылка, сможет прочитать переписку и посмотреть проект (только чтение), включая новые сообщения. Аккаунт не нужен.',
     'shell.copy_link': 'Копировать ссылку', 'shell.stop_sharing': 'Закрыть доступ', 'shell.link_copied': 'Ссылка скопирована', 'shell.sharing_stopped': 'Ссылка больше не работает',
     'shell.export': 'Экспорт в Markdown', 'shell.verify_banner': 'Подтвердите e-mail, чтобы можно было восстановить пароль.', 'shell.verify_action': 'Подтвердить',
-    'shell.account': 'Аккаунт и настройки', 'shell.quota_line': '{model} · осталось {left} из {limit}', 'shell.quota_used_up': '{model} · лимит исчерпан',
+    'shell.account': 'Аккаунт и настройки', 'shell.quota_line': '{model} · {left} из {limit}', 'shell.quota_used_up': '{model} · лимит исчерпан',
     'shell.running': 'Работает…', 'shell.unread': 'Новый ответ', 'shell.has_project': 'Есть проект', 'shell.shared': 'Доступ по ссылке', 'shell.chat_options': 'Действия с чатом',
     'shell.greet_morning_1': 'Доброе утро, {name}', 'shell.greet_morning_2': 'Новый день — новый камень, {name}', 'shell.greet_morning_3': 'Утро, {name}. Что строим?',
     'shell.greet_morning_4': 'Свежее начало, {name}', 'shell.greet_morning_5': 'Заложим первый камень дня', 'shell.greet_morning_6': 'С добрым утром, {name}',
@@ -48,7 +49,7 @@ register({
     'shell.greet_night_1': 'Тихая ночь — удобно сосредоточиться', 'shell.greet_night_2': 'Ночь, {name}. Никуда не спешим', 'shell.greet_night_3': 'Поздний час, ясная голова, {name}',
     'shell.greet_night_4': 'Ночная смена, {name}? Шаг за шагом', 'shell.greet_night_5': 'Мир затих, {name}', 'shell.greet_night_6': 'Тихие часы, {name} — без спешки',
     'shell.greet_weekend_1': 'Хороших выходных, {name}', 'shell.greet_weekend_2': 'Проект на выходные, {name}?', 'shell.greet_weekend_3': 'Сегодня можно не спешить, {name}',
-    'shell.greet_first': 'Добро пожаловать, {name}. Начнём с первого камня'
+    'shell.greet_first': 'Добро пожаловать, {name}'
   }
 });
 
@@ -133,10 +134,11 @@ export function mountShell(root) {
   const foot = h('div', { class: 'sb-foot' });
   const brandBtn = h('button', { type: 'button', class: 'sb-brand', onclick: () => go('/') }, logo({ size: 28, animated: true }), h('span'));
   const collapse = iconButton('panel-left', { cls: 'sb-collapse', onclick: () => setSb(false) });
-  const newBtn = button(null, { icon: 'new-chat', cls: 'block sb-new', onclick: () => go('/') });
+  const newBtn = h('button', { type: 'button', class: 'sb-link sb-new', onclick: () => { go('/'); content.querySelector('.cmp-input')?.focus(); } }, icon('plus', { size: 20 }));
+  const artifactsBtn = h('button', { type: 'button', class: 'sb-link', onclick: () => go('/artifacts') }, icon('layers', { size: 19 }), h('span'));
   newBtn.append(h('span'));
-  const searchBox = h('label', { class: 'sb-search' }, icon('search', { size: 16 }), searchInput);
-  sidebar.append(h('div', { class: 'sb-head' }, brandBtn, collapse), newBtn, searchBox, list, foot);
+  const searchBox = h('label', { class: 'sb-search' }, icon('search', { size: 19 }), searchInput);
+  sidebar.append(h('div', { class: 'sb-head' }, brandBtn, collapse), newBtn, searchBox, artifactsBtn, list, foot);
 
   function chatRow(c) {
     const active = S.route.name === 'chat' && S.route.id === c.id;
@@ -155,12 +157,12 @@ export function mountShell(root) {
   }
 
   function renderList() {
+    artifactsBtn.classList.toggle('selected', S.route.name === 'artifacts');
     if (!S.chatsLoaded) { list.replaceChildren(...Array.from({ length: 6 }, () => h('div', { class: 'skeleton sb-skel' }))); return; }
     const q = query.trim().toLowerCase();
     const chats = S.chats.filter(c => !q || (c.title || t('common.untitled')).toLowerCase().includes(q));
     if (!chats.length) {
       list.replaceChildren(h('div', { class: 'sb-empty' },
-        h('span', { class: 'sb-empty-ico' }, icon(q ? 'search' : 'message', { size: 20 })),
         h('b', {}, q ? t('shell.no_match') : t('shell.no_chats')),
         h('span', { class: 'muted' }, q ? t('shell.no_match_hint') : t('shell.no_chats_hint'))));
       return;
@@ -191,11 +193,12 @@ export function mountShell(root) {
   }
 
   // ───── top bar ─────
-  const menuBtn = iconButton('menu', { glass: true, cls: 'tb-menu', onclick: () => toggleSb() });
+  const menuBtn = iconButton('menu', { cls: 'tb-menu', onclick: () => toggleSb() });
   const titleEl = h('div', { class: 'tb-title', ondblclick: () => { if (tb.chatId && !mq.matches) renameChat(chatById(tb.chatId) || { id: tb.chatId, title: '' }); } });
   const actionsEl = h('div', { class: 'tb-actions' });
-  const moreBtn = iconButton('more', { glass: true, cls: 'tb-more', onclick: () => openMenu(moreBtn, chatMenuItems(chatById(tb.chatId) || { id: tb.chatId, title: '', pinned: false }), { align: 'end' }) });
-  topbar.append(menuBtn, titleEl, actionsEl, moreBtn);
+  const moreBtn = iconButton('more', { cls: 'tb-more', onclick: () => openMenu(moreBtn, chatMenuItems(chatById(tb.chatId) || { id: tb.chatId, title: '', pinned: false }), { align: 'end' }) });
+  const timers = mountTimers();
+  topbar.append(menuBtn, titleEl, actionsEl, timers.el, moreBtn);
   function syncTopbar() {
     const c = tb.chatId ? chatById(tb.chatId) : null;
     titleEl.textContent = tb.title ?? (tb.chatId ? (c?.title || t('common.untitled')) : '');
@@ -210,6 +213,7 @@ export function mountShell(root) {
     brandBtn.lastChild.textContent = name; brandBtn.title = name;
     setLabel(collapse, t('shell.collapse')); setLabel(menuBtn, t('shell.menu')); setLabel(moreBtn, t('shell.chat_options'));
     newBtn.lastChild.textContent = t('common.new_chat');
+    artifactsBtn.lastChild.textContent = t('nav.artifacts');
     searchInput.placeholder = t('shell.search'); searchInput.setAttribute('aria-label', t('shell.search'));
     list.setAttribute('aria-label', t('shell.chats'));
     renderList(); renderFoot(); syncTopbar();
@@ -219,7 +223,7 @@ export function mountShell(root) {
   const paintSb = () => { el.dataset.sb = S.sidebarOpen ? 'open' : 'closed'; };
   const listThrottled = rafThrottle(renderList);
   offs.push(
-    on('sidebar', paintSb), on('chats', () => { listThrottled(); syncTopbar(); }), on('runs', listThrottled),
+    on('settings:open', () => openSettings()), on('sidebar', paintSb), on('chats', () => { listThrottled(); syncTopbar(); }), on('runs', listThrottled),
     on('route', () => { if (mq.matches) setSb(false, { persist: false }); renderList(); }),
     on('quota', renderFoot), on('settings', renderFoot), on('user', renderFoot), on('models', renderFoot), on('tick', renderFoot),
     onLang(applyLang));
@@ -257,7 +261,7 @@ export function mountShell(root) {
     toggleSidebar: toggleSb,
     focusSearch() { setSb(true, { persist: false }); requestAnimationFrame(() => searchInput.focus()); },
     destroy() {
-      listThrottled.cancel(); offs.forEach(f => f()); tabbar.destroy(); el.remove();
+      listThrottled.cancel(); offs.forEach(f => f()); tabbar.destroy(); timers.destroy(); el.remove();
       if (current?.content === content) current = null;
     }
   };

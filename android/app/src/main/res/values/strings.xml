@@ -63,4 +63,14 @@
     <string name="hint_try_later">Try again in a moment.</string>
     <string name="hint_send_details">If it keeps happening, copy the details and send them to the server owner.</string>
     <string name="hint_webview_missing">Turn Android System WebView on in the app settings, or install it from Google Play.</string>
+
+    <string name="device_open">Open</string>
+    <string name="device_alarm">Open Clock to set an alarm for %1$s?</string>
+    <string name="device_timer">Open Clock to start a timer for %1$s?</string>
+    <string name="device_alarms">Show alarms in Clock?</string>
+    <string name="device_wifi">Open Wi-Fi settings?</string>
+    <string name="device_bluetooth">Open Bluetooth settings?</string>
+    <string name="device_sound">Open sound settings?</string>
+    <string name="device_display">Open display settings?</string>
+    <string name="device_battery">Open Battery Saver settings?</string>
 </resources>

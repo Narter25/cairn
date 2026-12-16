@@ -100,18 +100,31 @@ function extFor(mime = '', name = '') {
   return 'webm';
 }
 
-async function asrGroq(buf, { mime, name, lang }) {
+// Only timestamp file attachments. Voice commands must receive the plain text.
+export function timedTranscript(j) {
+  const plain = String(j.text || '').trim();
+  if (!Array.isArray(j.segments) || !j.segments.length) return plain;
+  const lines = [];
+  for (const { start, text } of j.segments) {
+    if (!Number.isFinite(start) || start < 0 || typeof text !== 'string') return plain;
+    const time = `${Math.floor(start / 60)}:${String(Math.floor(start % 60)).padStart(2, '0')}`;
+    if (text.trim()) lines.push(`[${time}] ${text.trim()}`);
+  }
+  return lines.join('\n') || plain;
+}
+
+async function asrGroq(buf, { mime, name, lang, timed }) {
   const key = providerKeys('groq')[0];
   const form = new FormData();
   form.append('file', new Blob([buf], { type: mime || 'audio/webm' }), `audio.${extFor(mime, name)}`);
   form.append('model', process.env.GROQ_ASR_MODEL || 'whisper-large-v3-turbo');
-  form.append('response_format', 'json');
+  form.append('response_format', timed ? 'verbose_json' : 'json');
   form.append('temperature', '0');
   if (lang) form.append('language', lang);
   const r = await fetch(`${providerBase('groq')}/audio/transcriptions`, { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(90_000) });
   if (!r.ok) throw new Error(`Groq ASR ${r.status}: ${(await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 160)}`);
   const j = await r.json();
-  return { text: String(j.text || '').trim(), language: j.language || null, provider: 'groq' };
+  return { text: timed ? timedTranscript(j) : String(j.text || '').trim(), language: j.language || null, provider: 'groq' };
 }
 
 async function asrFish(buf, { mime, name, lang }) {

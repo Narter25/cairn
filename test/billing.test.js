@@ -101,15 +101,15 @@ describe('the paywall', () => {
 
   it('refuses a paid model without a plan, before any quota is used, and still serves the free ones', async () => {
     const chat = (await bob.post('/api/chats', {})).data.chat.id;
-    const r = await bob.post(`/api/chats/${chat}/messages`, { text: 'hello', model: 'topaz-1.5' });
+    const r = await bob.post(`/api/chats/${chat}/messages`, { text: 'hello', model: 'topaz-1.6' });
     assert.equal(r.status, 402);
     assert.equal(r.data.error.code, 'plan_required');
     assert.equal(r.data.error.plan, 'waypoint');
     assert.equal(r.data.error.family, 'topaz');
-    assert.equal((await bob.get('/api/models')).data.quota['topaz-1.5'].used, 0);
-    const ok = await ask(bob, chat, 'hello again', { model: 'quartz-1.5' });
+    assert.equal((await bob.get('/api/models')).data.quota['topaz-1.6'].used, 0);
+    const ok = await ask(bob, chat, 'hello again', { model: 'quartz-1.6' });
     assert.equal(ok.status, 201);
-    assert.equal(ok.done?.message?.model, 'quartz-1.5');
+    assert.equal(ok.done?.message?.model, 'quartz-1.6');
   });
 });
 
@@ -198,11 +198,11 @@ describe('buying Waypoint monthly (a Telegram Stars subscription)', () => {
     assert.ok(messagesTo(BOB_TG).at(-1).includes('Payment received'));
     assert.ok(messagesTo(BOB_TG).at(-1).includes(chargeA), 'the receipt id is given to the payer');
     assert.ok(messagesTo(ADMIN).some(t => t.includes('💰')));
-    const m = (await bob.get('/api/models')).data.models.find(x => x.id === 'topaz-1.5');
+    const m = (await bob.get('/api/models')).data.models.find(x => x.id === 'topaz-1.6');
     assert.equal(m.access.locked, false);
     const chat = (await bob.post('/api/chats', {})).data.chat.id;
-    assert.equal((await ask(bob, chat, 'now with a plan', { model: 'topaz-1.5' })).status, 201);
-    assert.equal((await bob.post(`/api/chats/${chat}/messages`, { text: 'sapphire?', model: 'sapphire-1.5' })).status, 402);
+    assert.equal((await ask(bob, chat, 'now with a plan', { model: 'topaz-1.6' })).status, 201);
+    assert.equal((await bob.post(`/api/chats/${chat}/messages`, { text: 'sapphire?', model: 'sapphire-1.6' })).status, 402);
   });
 
   it('the same payment delivered again changes nothing (idempotent)', async () => {
@@ -252,7 +252,7 @@ describe('buying Summit for a year (one payment) on top of what is already there
     assert.equal(s.sub.plan, 'summit');
     assert.equal(s.sub.auto, true, 'the monthly subscription is still on: a yearly top-up does not switch it off');
     const chat = (await bob.post('/api/chats', {})).data.chat.id;
-    assert.equal((await ask(bob, chat, 'flagship please', { model: 'sapphire-1.5' })).status, 201);
+    assert.equal((await ask(bob, chat, 'flagship please', { model: 'sapphire-1.6' })).status, 201);
     // paying the same one-time order twice is refused at pre-checkout
     const again = await webhook({ update_id: ++n, pre_checkout_query: { id: 'pqY', from: { id: BOB_TG }, currency: 'XTR', total_amount: 750, invoice_payload: y.id } });
     assert.equal(again.data.ok, false);

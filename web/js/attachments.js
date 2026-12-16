@@ -15,6 +15,7 @@ import { encodeWav } from './audio.js';
 register({
   en: {
     'attach.drop': 'Drop files to attach', 'attach.remove': 'Remove', 'attach.retry': 'Try again', 'attach.preparing': 'Preparing…', 'attach.uploading': 'Uploading…',
+    'err.too_many_parts': 'Too many attachments or video frames. Send fewer files at once.',
     'attach.reading_video': 'Reading video {n}/{total}', 'attach.audio_track': 'Extracting sound…', 'attach.video': 'Video', 'attach.audio': 'Audio', 'attach.frames': '{n} frames',
     'attach.too_many': 'One message can carry up to {n} files.', 'attach.too_large': '“{name}” is larger than {mb} MB.',
     'attach.video_unreadable': 'This browser cannot read this video (unsupported format).', 'attach.audio_trimmed': 'Only the first {min} min of the sound will be transcribed.',
@@ -25,6 +26,7 @@ register({
   },
   ru: {
     'attach.drop': 'Отпустите файлы, чтобы прикрепить', 'attach.remove': 'Убрать', 'attach.retry': 'Повторить', 'attach.preparing': 'Подготовка…', 'attach.uploading': 'Загрузка…',
+    'err.too_many_parts': 'Слишком много вложений или кадров видео. Отправьте файлы частями.',
     'attach.reading_video': 'Чтение видео {n}/{total}', 'attach.audio_track': 'Извлечение звука…', 'attach.video': 'Видео', 'attach.audio': 'Аудио', 'attach.frames': 'Кадров: {n}',
     'attach.too_many': 'К одному сообщению можно приложить до {n} файлов.', 'attach.too_large': 'Файл «{name}» больше {mb} МБ.',
     'attach.video_unreadable': 'Браузер не может прочитать это видео (неподдерживаемый формат).', 'attach.audio_trimmed': 'Будут расшифрованы только первые {min} мин звука.',
@@ -324,8 +326,8 @@ export function createAttachments({ onChange } = {}) {
     if (wav?.trimmed) toast(t('attach.audio_trimmed', { min: Math.floor(cap / 60) }));
     if (signal.aborted) return;
     const base = baseOf(e.name);
-    const jobs = frames.map((f) => ({ blob: f.blob, name: `${base}-${mmss(f.at).replace(':', 'm')}s.jpg`, mime: 'image/jpeg', query: { group: gid, at: f.at.toFixed(2), label: mmss(f.at) } }));
-    if (wav) jobs.push({ blob: wav.blob, name: `${base}-sound.wav`, mime: 'audio/wav', query: { group: gid, transcribe: 1 } });
+    const jobs = frames.map((f) => ({ blob: f.blob, name: `${base}-${mmss(f.at).replace(':', 'm')}s.jpg`, mime: 'image/jpeg', query: { group: gid, at: f.at.toFixed(2), label: e.name } }));
+    if (wav) jobs.push({ blob: wav.blob, name: `${base}-sound.wav`, mime: 'audio/wav', query: { group: gid, label: e.name, transcribe: 1 } });
     if (e.file.size <= maxBytes()) jobs.push({ blob: e.file, name: e.name, mime: mimeOf(e.file), query: { group: gid } });
     await uploadAll(e, jobs, signal);
   }
@@ -498,7 +500,7 @@ export function openFilePreview(meta, { siblings, index, frames, sound } = {}) {
         stage.classList.remove('zoom'); set(img);
       } else if (m.kind === 'video') {
         const v = h('video', { class: 'fv-media', src: fileUrl(m), controls: true, playsinline: true, preload: 'metadata' });
-        const list = frames?.length ? h('div', { class: 'fv-frames' }, frames.map((f) => h('button', { type: 'button', title: f.label || '', onclick: () => { v.currentTime = f.at || 0; v.play().catch(() => {}); } }, h('img', { src: fileUrl(f), alt: '', loading: 'lazy' }), h('small', null, f.label || '')))) : null;
+        const list = frames?.length ? h('div', { class: 'fv-frames' }, frames.map((f) => h('button', { type: 'button', title: mmss(f.at), onclick: () => { v.currentTime = f.at || 0; v.play().catch(() => {}); } }, h('img', { src: fileUrl(f), alt: '', loading: 'lazy' }), h('small', null, mmss(f.at))))) : null;
         stage.classList.remove('zoom'); set(v, list, sound?.transcript ? await transcriptBox(sound) : null);
       } else if (m.kind === 'audio') {
         const a = h('audio', { class: 'fv-audio', src: fileUrl(m), controls: true, preload: 'metadata' });

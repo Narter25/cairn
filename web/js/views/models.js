@@ -1,12 +1,13 @@
-// Model picker: a chip above the input that opens a popover (bottom sheet on phones) with the four models,
+// Model picker: a button inside the composer that opens a popover (bottom sheet on phones) with the four models,
 // their remaining messages / reset countdown and the reasoning-effort control.
-import { h, icon, svg, segmented, isMobile } from '../ui.js';
+import { h, icon, svg, segmented, isMobile, sheetGrip, dismissPopover } from '../ui.js';
 import { register, t, onLang, getLang, fmtDuration } from '../i18n.js';
 import { S, on, updateSettings, quotaView, currentModelId, currentEffort, modelById, modelLocked } from '../state.js';
 import { openPlans, planLabelFor } from './billing.js';
 
 register({
   en: {
+    'models.heading': 'Models', 'models.balance': 'Remaining',
     'models.title': 'Model and reasoning', 'models.effort': 'Reasoning effort', 'models.tier': 'Tier {n} of 4', 'models.vision': 'Understands images',
     'models.no_key': 'No provider key on the server yet', 'models.left': '{left} of {limit} left', 'models.resets_in': 'Resets in {time}',
     'models.used_up': 'Limit reached', 'models.window': 'Limits apply to your account and refresh every {h} h.',
@@ -15,6 +16,7 @@ register({
     'models.hint.medium': 'A balance of speed and depth.', 'models.hint.high': 'Deeper reasoning, slower answers.', 'models.hint.max': 'The longest reasoning, for hard problems.'
   },
   ru: {
+    'models.heading': 'Модели', 'models.balance': 'Осталось',
     'models.title': 'Модель и рассуждение', 'models.effort': 'Глубина рассуждений', 'models.tier': 'Уровень {n} из 4', 'models.vision': 'Понимает изображения',
     'models.no_key': 'На сервере ещё нет ключа провайдера', 'models.left': 'осталось {left} из {limit}', 'models.resets_in': 'Обновится через {time}',
     'models.used_up': 'Лимит исчерпан', 'models.window': 'Лимиты действуют на аккаунт и обновляются каждые {h} ч.',
@@ -35,7 +37,7 @@ const untilReset = (q) => (q.resetsAt ? fmtDuration(Math.max(0, q.resetsAt - Dat
 export function createModelPicker({ getChat, onChange } = {}) {
   const chip = h('button', { type: 'button', class: 'mp-chip', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: () => (pop ? closePop() : openPop()) });
   const el = h('div', { class: 'model-picker' }, chip);
-  let pop = null;                                           // { layer, sheet, onKey }
+  let pop = null;
 
   const current = () => {
     const chat = getChat?.() || null;
@@ -51,7 +53,8 @@ export function createModelPicker({ getChat, onChange } = {}) {
     const locked = modelLocked(model);
     chip.classList.toggle('blocked', q.blocked || locked);
     chip.title = t('models.title');
-    chip.replaceChildren(...[gems(model.tier), h('span', { class: 'mp-name' }, model.label),
+    chip.setAttribute('aria-label', `${chip.title} · ${model.label} · ${t(`models.effort.${effort}`)}`);
+    chip.replaceChildren(...[h('span', { class: 'mp-name' }, model.label),
       effort !== 'auto' && h('span', { class: 'mp-effort' }, t(`models.effort.${effort}`)),
       locked && h('span', { class: 'mp-warn', title: t('models.locked', { plan: planLabelFor(model.family) }) }, icon('lock', { size: 14 })),
       !locked && q.blocked && h('span', { class: 'mp-warn', title: t('models.used_up') }, icon('alert', { size: 14 })), icon('chevron-down', { size: 16 })].filter(Boolean));
@@ -77,6 +80,7 @@ export function createModelPicker({ getChat, onChange } = {}) {
 
   function paintPop() {
     if (!pop) return;
+    const focused = pop.sheet.contains(document.activeElement) ? document.activeElement.dataset.value || '' : null;
     const cur = current();
     const rows = S.models.map((m) => {
       const q = quotaView(m.id);
@@ -88,14 +92,15 @@ export function createModelPicker({ getChat, onChange } = {}) {
         onclick: () => (locked ? unlock(m) : choose({ model: m.id }))
       },
         h('span', { class: 'mp-main' },
-          h('span', { class: 'mp-top' }, gems(m.tier), h('b', null, m.label), locked && h('span', { class: 'mp-lock', title: t('models.locked', { plan: planLabelFor(m.family) }) }, icon('lock', { size: 13 })), m.vision && h('span', { class: 'mp-eye', title: t('models.vision') }, icon('eye', { size: 14 }))),
+          h('span', { class: 'mp-top' }, gems(m.tier), h('b', null, m.label), locked && h('span', { class: 'mp-lock', title: t('models.locked', { plan: planLabelFor(m.family) }) }, icon('lock', { size: 13 })), m.vision && h('span', { class: 'mp-eye', title: t('models.vision') }, icon('eye', { size: 14 })),
+            active && icon('check', { size: 16, cls: 'mp-check' })),
           h('span', { class: 'mp-tagline' }, m.tagline?.[getLang()] || m.tagline?.en || '')),
         h('span', { class: 'mp-side' },
           !m.configured ? h('span', { class: 'mp-note' }, t('models.no_key'))
             : locked ? h('span', { class: 'mp-note plan' }, t('models.locked', { plan: planLabelFor(m.family) }))
-            : [h('span', { class: ['mp-note', q.blocked && 'bad'] }, q.blocked ? t('models.resets_in', { time: untilReset(q) }) : t('models.left', { left: q.remaining, limit: q.limit })),
-              h('span', { class: ['progress', frac <= 0.2 && 'warn', q.blocked && 'danger'], style: { '--p': `${Math.round(frac * 100)}%` } }, h('i'))]),
-        active && icon('check', { size: 18, cls: 'mp-check' }));
+            : [h('span', { class: ['mp-note', q.blocked && 'bad'], title: t('models.left', { left: q.remaining, limit: q.limit }) },
+                q.blocked ? t('models.resets_in', { time: untilReset(q) }) : `${q.remaining} / ${q.limit}`),
+              h('span', { class: ['progress', frac <= 0.2 && 'warn', q.blocked && 'danger'], style: { '--p': `${Math.round(frac * 100)}%` } }, h('i'))]));
     });
     const m = cur.model;
     const effort = m?.efforts?.length ? [
@@ -103,41 +108,59 @@ export function createModelPicker({ getChat, onChange } = {}) {
       segmented({ options: m.efforts.map(e => ({ value: e, label: t(`models.effort.${e}`) })), value: cur.effort, label: t('models.effort'), onChange: (v) => choose({ effort: v }) }),
       h('p', { class: 'mp-hint' }, t(`models.hint.${cur.effort}`))
     ] : null;
-    pop.sheet.replaceChildren(h('div', { class: 'mp-list', role: 'radiogroup', 'aria-label': t('models.title') }, rows), ...(effort || []), h('p', { class: 'mp-foot' }, t('models.window', { h: S.windowHours })));
+    const heading = h('div', { class: 'mp-heading' }, h('h2', null, t('models.heading')), h('span', null, t('models.balance')));
+    pop.sheet.replaceChildren(pop.grip, heading, h('div', { class: 'mp-list', role: 'radiogroup', 'aria-label': t('models.title') }, rows), ...(effort || []), h('p', { class: 'mp-foot' }, t('models.window', { h: S.windowHours })));
     place();
+    if (focused != null) {
+      const match = [...pop.sheet.querySelectorAll('button')].find(b => b.dataset.value === focused);
+      (match || pop.sheet.querySelector('.mp-row.active'))?.focus({ preventScroll: true });
+    }
   }
 
   function place() {
     if (!pop || isMobile()) return;
     const s = pop.sheet.style;
-    s.top = s.bottom = '';
+    s.top = s.bottom = s.maxHeight = '';
     const r = chip.getBoundingClientRect();
     const w = pop.sheet.offsetWidth; const hgt = pop.sheet.offsetHeight;
     s.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
-    if (r.top > hgt + 16 || r.top > innerHeight - r.bottom) { s.bottom = `${innerHeight - r.top + 8}px`; s.transformOrigin = 'bottom left'; }
+    const above = r.top > hgt + 16 || r.top > innerHeight - r.bottom;
+    const space = (above ? r.top : innerHeight - r.bottom) - 16;
+    if (hgt > space) s.maxHeight = `${Math.max(0, space)}px`;
+    if (above) { s.bottom = `${innerHeight - r.top + 8}px`; s.transformOrigin = 'bottom left'; }
     else { s.top = `${r.bottom + 8}px`; s.transformOrigin = 'top left'; }
   }
 
   function openPop() {
     if (pop || !S.models.length) return;
     const layer = h('div', { class: 'mp-layer', onpointerdown: (e) => { if (e.target === layer) { e.preventDefault(); closePop(); } } });
-    const sheet = h('div', { class: 'mp-pop', role: 'dialog', 'aria-label': t('models.title') });
+    const sheet = h('div', { class: 'mp-pop', role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': t('models.title') });
     layer.append(sheet);
     document.body.append(layer);
-    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); closePop(); } };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); closePop(); }
+      if (e.key !== 'Tab') return;
+      const buttons = [...sheet.querySelectorAll('button:not([disabled])')];
+      const first = buttons[0], last = buttons.at(-1);
+      if (!first) { e.preventDefault(); return; }
+      if (document.activeElement === (e.shiftKey ? first : last) || !sheet.contains(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
     document.addEventListener('keydown', onKey, true);
     addEventListener('resize', closePop);
-    pop = { layer, sheet, onKey };
+    pop = { layer, sheet, onKey, grip: sheetGrip(closePop) };
     chip.setAttribute('aria-expanded', 'true');
     paintPop();
+    (sheet.querySelector('.mp-row.active:enabled') || sheet.querySelector('button:enabled') || sheet).focus({ preventScroll: true });
   }
   function closePop() {
     if (!pop) return;
-    pop.layer.remove();
+    dismissPopover(pop.layer, chip);
     document.removeEventListener('keydown', pop.onKey, true);
     removeEventListener('resize', closePop);
     pop = null;
-    chip.setAttribute('aria-expanded', 'false');
   }
 
   const refresh = () => { paintChip(); paintPop(); };

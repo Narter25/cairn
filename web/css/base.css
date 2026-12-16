@@ -1,5 +1,5 @@
 /* ───────────────────────── Cairn design system ─────────────────────────
-   One brand colour (amber), cool graphite neutrals, automatic light/dark,
+   Amber and warm paper tones, automatic light/dark,
    optional Liquid Glass. Every other stylesheet uses ONLY these tokens. */
 
 :root {
@@ -22,9 +22,9 @@
   --safe-l: max(env(safe-area-inset-left, 0px), var(--cairn-sal, 0px)); --safe-r: max(env(safe-area-inset-right, 0px), var(--cairn-sar, 0px));
 
   /* light */
-  --bg: #F5F6F8; --bg-2: #ECEEF2; --surface: #FFFFFF; --surface-2: #F1F3F6; --surface-3: #E8EBF0;
-  --text: #14171B; --text-2: #3C434C; --muted: #69717C;
-  --border: #E1E4EA; --border-strong: #CDD2DA;
+  --bg: #F5F6F8; --paper: #FAF9F6; --bg-2: #F1F0EB; --surface: #FFFFFF; --surface-2: #F1EFE9; --surface-3: #E9E6DE;
+  --text: #282722; --text-2: #4B4943; --muted: #716E67;
+  --border: #E5E2D9; --border-strong: #D6D2C9;
   --accent: #E39A0B; --accent-hover: #CF8A00; --accent-ink: #1B1200; --accent-text: #98590A;
   --accent-soft: #FFF2D1; --accent-ring: rgba(227, 154, 11, .38); --accent-2: #F5B83D;
   --danger: #D6403A; --danger-soft: #FDE8E7; --success: #1D9660; --success-soft: #E3F6EC; --warn: #C2511F;
@@ -34,43 +34,46 @@
   --glass-bg: rgba(255, 255, 255, .6); --glass-bg-strong: rgba(255, 255, 255, .8);
   --glass-border: rgba(255, 255, 255, .75); --glass-edge: rgba(20, 23, 27, .09); --glass-hi: rgba(255, 255, 255, .95);
   --overlay: rgba(14, 16, 19, .42);
-  --code-bg: #F3F4F7; --code-text: #1D2127; --seg-on: var(--surface);
+  --code-bg: #F2F1EE; --code-text: #1D2127; --seg-on: var(--surface);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0E1013; --bg-2: #13161A; --surface: #171A1F; --surface-2: #1E2229; --surface-3: #262B33;
-    --text: #ECEEF1; --text-2: #C6CBD2; --muted: #8E97A3;
-    --border: #272C34; --border-strong: #38404B;
+    --bg: #0E1013; --paper: #262624; --bg-2: #20201E; --surface: #32322F; --surface-2: #393835; --surface-3: #41403C;
+    --text: #F3F0E9; --text-2: #D1CEC5; --muted: #B1AEA4;
+    --border: #41403C; --border-strong: #56544E;
     --accent: #F5B83D; --accent-hover: #FFC857; --accent-ink: #1A1203; --accent-text: #F5B83D;
     --accent-soft: rgba(245, 184, 61, .14); --accent-ring: rgba(245, 184, 61, .4); --accent-2: #FFD27A;
     --danger: #FF6F68; --danger-soft: rgba(255, 111, 104, .14); --success: #4CC38A; --success-soft: rgba(76, 195, 138, .14); --warn: #FF9A5C;
     --shadow-1: 0 1px 2px rgba(0, 0, 0, .4), 0 1px 3px rgba(0, 0, 0, .3);
     --shadow-2: 0 10px 30px rgba(0, 0, 0, .45), 0 2px 6px rgba(0, 0, 0, .3);
     --shadow-3: 0 28px 70px rgba(0, 0, 0, .6), 0 4px 16px rgba(0, 0, 0, .35);
-    --glass-bg: rgba(44, 50, 60, .55); --glass-bg-strong: rgba(30, 34, 42, .82);
+    --glass-bg: rgba(57, 56, 53, .55); --glass-bg-strong: rgba(49, 48, 45, .82);
     --glass-border: rgba(255, 255, 255, .13); --glass-edge: rgba(0, 0, 0, .45); --glass-hi: rgba(255, 255, 255, .18);
     --overlay: rgba(0, 0, 0, .6);
-    --code-bg: #13161B; --code-text: #E4E7EB; --seg-on: var(--surface-3);
+    --code-bg: #21211F; --code-text: #E4E7EB; --seg-on: var(--surface-3);
   }
 }
 :root[data-theme="dark"] {
-  --bg: #0E1013; --bg-2: #13161A; --surface: #171A1F; --surface-2: #1E2229; --surface-3: #262B33;
-  --text: #ECEEF1; --text-2: #C6CBD2; --muted: #8E97A3;
-  --border: #272C34; --border-strong: #38404B;
+  --bg: #0E1013; --paper: #262624; --bg-2: #20201E; --surface: #32322F; --surface-2: #393835; --surface-3: #41403C;
+  --text: #F3F0E9; --text-2: #D1CEC5; --muted: #B1AEA4;
+  --border: #41403C; --border-strong: #56544E;
   --accent: #F5B83D; --accent-hover: #FFC857; --accent-ink: #1A1203; --accent-text: #F5B83D;
   --accent-soft: rgba(245, 184, 61, .14); --accent-ring: rgba(245, 184, 61, .4); --accent-2: #FFD27A;
   --danger: #FF6F68; --danger-soft: rgba(255, 111, 104, .14); --success: #4CC38A; --success-soft: rgba(76, 195, 138, .14); --warn: #FF9A5C;
   --shadow-1: 0 1px 2px rgba(0, 0, 0, .4), 0 1px 3px rgba(0, 0, 0, .3);
   --shadow-2: 0 10px 30px rgba(0, 0, 0, .45), 0 2px 6px rgba(0, 0, 0, .3);
   --shadow-3: 0 28px 70px rgba(0, 0, 0, .6), 0 4px 16px rgba(0, 0, 0, .35);
-  --glass-bg: rgba(44, 50, 60, .55); --glass-bg-strong: rgba(30, 34, 42, .82);
+  --glass-bg: rgba(57, 56, 53, .55); --glass-bg-strong: rgba(49, 48, 45, .82);
   --glass-border: rgba(255, 255, 255, .13); --glass-edge: rgba(0, 0, 0, .45); --glass-hi: rgba(255, 255, 255, .18);
   --overlay: rgba(0, 0, 0, .6);
-  --code-bg: #13161B; --code-text: #E4E7EB; --seg-on: var(--surface-3);
+  --code-bg: #21211F; --code-text: #E4E7EB; --seg-on: var(--surface-3);
 }
 :root[data-font="sans"] { --reply: var(--font); }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
+
+/* Only the boot frame follows the native Android splash colour. */
+.auth, .shell, .modal, .menu, .mp-pop, .lv { --bg: var(--paper); }
 
 /* ── reset ── */
 *, *::before, *::after { box-sizing: border-box; }
@@ -126,12 +129,9 @@ img, svg, video, canvas { max-width: 100%; }
 .btn.sm { --h: 32px; padding: 0 12px; font-size: 13px; }
 .btn.lg { --h: 48px; padding: 0 22px; font-size: 15.5px; }
 .btn.block { width: 100%; }
-.btn.primary {
-  color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 70%, #fff 30%);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, #fff 20%), var(--accent));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), inset 0 -1px 0 rgba(0, 0, 0, .14), 0 8px 20px -8px var(--accent-ring);
-}
-.btn.primary:hover { background: linear-gradient(180deg, color-mix(in srgb, var(--accent-hover) 78%, #fff 22%), var(--accent-hover)); }
+.btn.primary { color: var(--accent-ink); background: var(--accent); border-color: transparent; box-shadow: none; }
+.btn.primary::before { display: none; }
+.btn.primary:hover { background: var(--accent-hover); }
 .btn.danger { color: var(--danger); }
 .btn.danger.solid { color: #fff; background: var(--danger); border-color: var(--danger); }
 .btn.ghost { background: transparent; border-color: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
@@ -232,17 +232,25 @@ svg.icon { display: block; flex: none; stroke: currentColor; fill: none; stroke-
 .menu-title { padding: 8px 12px 4px; font-size: 11.5px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 
 /* ── modal / bottom sheet ── */
+.sheet-grip { display: none; flex: none; width: 100%; height: 24px; touch-action: none; cursor: grab; place-items: center; }
+.sheet-grip::after { content: ""; height: 4px; width: 36px; border-radius: var(--r-pill); background: var(--border-strong); }
+@media (max-width: 640px) {
+  .modal > .sheet-grip { display: grid; }
+  .modal > .sheet-grip + .modal-head { padding-top: 0; }
+}
 .modal-backdrop { position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; padding: 16px; background: var(--overlay); animation: fade var(--dur-2) var(--ease); }
 .modal {
   display: flex; flex-direction: column; width: min(560px, 100%); max-height: min(88vh, 860px); border-radius: var(--r-xl);
   background: var(--glass-bg-strong); border: 1px solid var(--glass-border); box-shadow: inset 0 1px 0 var(--glass-hi), var(--shadow-3);
-  -webkit-backdrop-filter: blur(26px) saturate(1.7); backdrop-filter: blur(26px) saturate(1.7); animation: pop var(--dur-3) var(--spring); transform-origin: center;
+  -webkit-backdrop-filter: blur(26px) saturate(1.7); backdrop-filter: blur(26px) saturate(1.7); animation: dialog-in 260ms var(--ease); transform-origin: center;
 }
 :root[data-glass="off"] .modal, :root[data-perf="low"] .modal { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; border-color: var(--border); }
 .modal.wide { width: min(860px, 100%); }
 .modal.narrow { width: min(420px, 100%); }
 .modal-head { display: flex; align-items: center; gap: 10px; padding: 18px 20px 8px; }
-.modal-head h2 { margin: 0; font: 600 20px/1.25 var(--serif); letter-spacing: -.01em; flex: 1; }
+.modal-head .icon-btn.sm { --s: 34px; background: var(--surface-2); }
+.modal-head .icon-btn.sm:hover { background: var(--surface-3); }
+.modal-head h2 { margin: 0; font: 500 22px/1.25 var(--serif); letter-spacing: -.025em; flex: 1; }
 .modal-body { padding: 8px 20px 18px; overflow: auto; overscroll-behavior: contain; }
 .modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 20px calc(16px + var(--safe-b)); border-top: 1px solid var(--border); }
 @media (max-width: 640px) {
@@ -293,10 +301,11 @@ html.modal-open .toast.leaving { animation-name: toast-out-top; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes shimmer { to { background-position: -200% 0; } }
 @keyframes fade { from { opacity: 0; } }
-@keyframes pop { from { opacity: 0; transform: scale(.94) translateY(-4px); } }
-@keyframes sheet { from { transform: translateY(40%); opacity: .4; } }
+@keyframes dialog-in { from { opacity: 0; transform: translateY(12px) scale(.975); } }
+@keyframes pop { from { opacity: 0; transform: scale(.97) translateY(3px); } }
+@keyframes sheet { from { transform: translateY(100%); opacity: .85; } }
 @keyframes fade-out { to { opacity: 0; } }
-@keyframes pop-out { to { opacity: 0; transform: scale(.96) translateY(-2px); } }
+@keyframes pop-out { to { opacity: 0; transform: scale(.98) translateY(5px); } }
 @keyframes sheet-out { to { transform: translateY(100%); } }
 @keyframes toast-in { from { opacity: 0; transform: translateY(14px) scale(.96); } }
 @keyframes toast-out { to { opacity: 0; transform: translateY(8px) scale(.97); } }

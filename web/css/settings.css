@@ -3,7 +3,7 @@
    Cards sit on a faint tint of the text colour, so they read in light, dark, glass and plain modes alike. */
 
 .modal.settings {
-  --card: color-mix(in srgb, var(--text) 3.4%, transparent);
+  --card: color-mix(in srgb, var(--surface) 72%, transparent);
   --card-hover: color-mix(in srgb, var(--text) 6%, transparent);
   width: min(900px, 100%); height: min(700px, 90vh); max-height: none;
 }
@@ -33,9 +33,9 @@
 
 /* ── panel ── */
 .set-panel { min-width: 0; min-height: 0; padding: 4px 26px 30px; overflow-y: auto; overscroll-behavior: contain; outline: 0; scroll-padding-top: 12px; }
-.set-panel.in { animation: set-in .38s var(--ease) both; }
-@keyframes set-in { from { opacity: 0; transform: translateY(10px); } }
-:root[data-perf="low"] .set-panel.in { animation-duration: .16s; }
+.set-panel.in { animation: set-in 240ms var(--ease); }
+@keyframes set-in { from { opacity: 0; transform: translate(var(--shift-x, 0px), var(--shift-y, var(--shift, 8px))); } }
+:root[data-perf="low"] .set-panel.in { --shift-x: 0px; --shift-y: 0px; animation-duration: .16s; }
 
 .sset { margin-top: 22px; }
 .sset:first-child { margin-top: 16px; }
@@ -190,8 +190,9 @@
   .set-nav::-webkit-scrollbar { display: none; }
   .set-tab { height: 38px; padding: 0 15px 0 13px; gap: 8px; border-radius: var(--r-pill); scroll-snap-align: center; background: var(--surface-2); }
   .set-tab::before { display: none; }
-  .set-tab[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); }
-  .set-panel { padding: 2px 16px calc(28px + var(--safe-b)); }
+  .set-tab[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-text); }
+  .srow:not(.inline) > .srow-c > .segmented > button { padding-inline: 5px; }
+  .set-panel { --shift-x: var(--shift); --shift-y: 0px; padding: 2px 16px calc(28px + var(--safe-b)); }
   .srow { padding: 13px 15px; gap: 12px; }
   .prof-photo { padding: 16px; gap: 16px; }
   .about-hero { padding: 26px 14px 22px; }
