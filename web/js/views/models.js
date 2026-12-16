@@ -37,6 +37,9 @@ const untilReset = (q) => (q.resetsAt ? fmtDuration(Math.max(0, q.resetsAt - Dat
 export function createModelPicker({ getChat, onChange } = {}) {
   const chip = h('button', { type: 'button', class: 'mp-chip', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: () => (pop ? closePop() : openPop()) });
   const el = h('div', { class: 'model-picker' }, chip);
+  const caption = h('span', { class: 'mp-caption' });
+  chip.append(caption, icon('chevron-down', { size: 16 }));
+  let chipKey = '';
   let pop = null;
 
   const current = () => {
@@ -47,17 +50,30 @@ export function createModelPicker({ getChat, onChange } = {}) {
 
   function paintChip() {
     const { model, effort } = current();
-    if (!model) { chip.replaceChildren(); chip.hidden = true; return; }
+    if (!model) { chip.hidden = true; return; }
     chip.hidden = false;
     const q = quotaView(model.id);
     const locked = modelLocked(model);
     chip.classList.toggle('blocked', q.blocked || locked);
     chip.title = t('models.title');
     chip.setAttribute('aria-label', `${chip.title} · ${model.label} · ${t(`models.effort.${effort}`)}`);
-    chip.replaceChildren(...[h('span', { class: 'mp-name' }, model.label),
+    const key = [chip.getAttribute('aria-label'), locked, q.blocked].join('|');
+    if (key === chipKey) return;
+    const previous = caption.firstElementChild;
+    const next = h('span', { class: 'mp-caption-text' },
+      h('span', { class: 'mp-name' }, model.label),
       effort !== 'auto' && h('span', { class: 'mp-effort' }, t(`models.effort.${effort}`)),
       locked && h('span', { class: 'mp-warn', title: t('models.locked', { plan: planLabelFor(model.family) }) }, icon('lock', { size: 14 })),
-      !locked && q.blocked && h('span', { class: 'mp-warn', title: t('models.used_up') }, icon('alert', { size: 14 })), icon('chevron-down', { size: 16 })].filter(Boolean));
+      !locked && q.blocked && h('span', { class: 'mp-warn', title: t('models.used_up') }, icon('alert', { size: 14 })));
+    caption.replaceChildren(next);
+    if (previous && chip.isConnected) {
+      previous.classList.add('outgoing');
+      previous.setAttribute('aria-hidden', 'true');
+      next.classList.add('incoming');
+      caption.append(previous);
+      previous.addEventListener('animationend', () => previous.remove(), { once: true });
+    }
+    chipKey = key;
   }
 
   function choose(patch) {
@@ -67,9 +83,9 @@ export function createModelPicker({ getChat, onChange } = {}) {
     if (!m) return;
     let effort = patch.effort || cur.effort;
     if (!m.efforts?.includes(effort)) effort = m.defaultEffort || 'auto';
+    if (cur.id === model && cur.effort === effort) return;
     onChange?.({ model, effort });
     updateSettings({ model, effort });
-    paintChip(); paintPop();
   }
 
   /** A locked model: show the plans, and select the model once the plan is active. */
@@ -78,22 +94,52 @@ export function createModelPicker({ getChat, onChange } = {}) {
     openPlans({ family: m.family, model: m.label, onUnlocked: () => choose({ model: m.id }) });
   }
 
+
+  // Keep the row nodes and the active control in place across selection changes.
+  function moveHighlight() {
+    if (!pop) return;
+    const row = pop.list.querySelector('.active');
+    if (!row) return;
+    pop.list.style.setProperty('--row-y', `${row.offsetTop}px`);
+    pop.list.style.setProperty('--row-height', `${row.offsetHeight}px`);
+  }
+
+  function paintSelection() {
+    if (!pop) return;
+    const { id, effort, model } = current();
+    for (const row of pop.list.children) {
+      const active = row.dataset.model === id;
+      row.classList.toggle('active', active);
+      row.setAttribute('aria-checked', String(active));
+    }
+    moveHighlight();
+    const levels = model?.efforts || [];
+    const key = levels.join('/') + getLang();
+    if (pop.levels !== key) {
+      pop.control = segmented({ options: levels.map(e => ({ value: e, label: t(`models.effort.${e}`) })), value: effort, label: t('models.effort'), onChange: v => choose({ effort: v }) });
+      pop.options.replaceChildren(h('div', { class: 'mp-label' }, t('models.effort')), pop.control, pop.hint);
+      pop.options.hidden = !levels.length;
+      pop.levels = key;
+    }
+    pop.control.set(effort);
+    const hint = t(`models.hint.${effort}`);
+    if (pop.hint.textContent !== hint) pop.hint.replaceChildren(h('span', null, hint));
+  }
+
   function paintPop() {
     if (!pop) return;
     const focused = pop.sheet.contains(document.activeElement) ? document.activeElement.dataset.value || '' : null;
-    const cur = current();
     const rows = S.models.map((m) => {
       const q = quotaView(m.id);
-      const active = m.id === cur.id;
       const locked = modelLocked(m);
       const frac = q.limit ? q.remaining / q.limit : 0;
       return h('button', {
-        type: 'button', class: ['mp-row', active && 'active', q.blocked && !locked && 'blocked', locked && 'locked'], role: 'radio', 'aria-checked': String(active), disabled: !m.configured,
+        type: 'button', dataset: { model: m.id }, class: ['mp-row', q.blocked && !locked && 'blocked', locked && 'locked'], role: 'radio', disabled: !m.configured,
         onclick: () => (locked ? unlock(m) : choose({ model: m.id }))
       },
         h('span', { class: 'mp-main' },
           h('span', { class: 'mp-top' }, gems(m.tier), h('b', null, m.label), locked && h('span', { class: 'mp-lock', title: t('models.locked', { plan: planLabelFor(m.family) }) }, icon('lock', { size: 13 })), m.vision && h('span', { class: 'mp-eye', title: t('models.vision') }, icon('eye', { size: 14 })),
-            active && icon('check', { size: 16, cls: 'mp-check' })),
+            icon('check', { size: 16, cls: 'mp-check' })),
           h('span', { class: 'mp-tagline' }, m.tagline?.[getLang()] || m.tagline?.en || '')),
         h('span', { class: 'mp-side' },
           !m.configured ? h('span', { class: 'mp-note' }, t('models.no_key'))
@@ -102,14 +148,12 @@ export function createModelPicker({ getChat, onChange } = {}) {
                 q.blocked ? t('models.resets_in', { time: untilReset(q) }) : `${q.remaining} / ${q.limit}`),
               h('span', { class: ['progress', frac <= 0.2 && 'warn', q.blocked && 'danger'], style: { '--p': `${Math.round(frac * 100)}%` } }, h('i'))]));
     });
-    const m = cur.model;
-    const effort = m?.efforts?.length ? [
-      h('div', { class: 'mp-label' }, t('models.effort')),
-      segmented({ options: m.efforts.map(e => ({ value: e, label: t(`models.effort.${e}`) })), value: cur.effort, label: t('models.effort'), onChange: (v) => choose({ effort: v }) }),
-      h('p', { class: 'mp-hint' }, t(`models.hint.${cur.effort}`))
-    ] : null;
+    pop.list.replaceChildren(...rows);
+    pop.list.setAttribute('aria-label', t('models.title'));
+    pop.sheet.setAttribute('aria-label', t('models.title'));
     const heading = h('div', { class: 'mp-heading' }, h('h2', null, t('models.heading')), h('span', null, t('models.balance')));
-    pop.sheet.replaceChildren(pop.grip, heading, h('div', { class: 'mp-list', role: 'radiogroup', 'aria-label': t('models.title') }, rows), ...(effort || []), h('p', { class: 'mp-foot' }, t('models.window', { h: S.windowHours })));
+    pop.sheet.replaceChildren(pop.grip, heading, pop.list, pop.options, h('p', { class: 'mp-foot' }, t('models.window', { h: S.windowHours })));
+    paintSelection();
     place();
     if (focused != null) {
       const match = [...pop.sheet.querySelectorAll('button')].find(b => b.dataset.value === focused);
@@ -118,8 +162,9 @@ export function createModelPicker({ getChat, onChange } = {}) {
   }
 
   function place() {
-    if (!pop || isMobile()) return;
+    if (!pop) return;
     const s = pop.sheet.style;
+    if (isMobile()) { s.top = s.bottom = s.left = s.maxHeight = ''; return; }
     s.top = s.bottom = s.maxHeight = '';
     const r = chip.getBoundingClientRect();
     const w = pop.sheet.offsetWidth; const hgt = pop.sheet.offsetHeight;
@@ -149,8 +194,12 @@ export function createModelPicker({ getChat, onChange } = {}) {
       }
     };
     document.addEventListener('keydown', onKey, true);
-    addEventListener('resize', closePop);
-    pop = { layer, sheet, onKey, grip: sheetGrip(closePop) };
+    // A mobile keyboard may be closing while this sheet opens.
+    addEventListener('resize', place);
+    const list = h('div', { class: 'mp-list', role: 'radiogroup' });
+    const observer = new ResizeObserver(moveHighlight);
+    pop = { layer, sheet, onKey, list, observer, grip: sheetGrip(closePop), options: h('div', { class: 'mp-options' }), hint: h('p', { class: 'mp-hint' }) };
+    observer.observe(list);
     chip.setAttribute('aria-expanded', 'true');
     paintPop();
     (sheet.querySelector('.mp-row.active:enabled') || sheet.querySelector('button:enabled') || sheet).focus({ preventScroll: true });
@@ -159,12 +208,14 @@ export function createModelPicker({ getChat, onChange } = {}) {
     if (!pop) return;
     dismissPopover(pop.layer, chip);
     document.removeEventListener('keydown', pop.onKey, true);
-    removeEventListener('resize', closePop);
+    removeEventListener('resize', place);
+    pop.observer.disconnect();
     pop = null;
   }
 
-  const refresh = () => { paintChip(); paintPop(); };
-  const offs = [on('quota', refresh), on('models', refresh), on('billing', refresh), on('settings', refresh), on('tick', refresh), onLang(refresh)];
+  const refresh = () => { paintChip(); paintSelection(); };
+  const rebuild = () => { paintChip(); paintPop(); };
+  const offs = [on('quota', rebuild), on('models', rebuild), on('billing', rebuild), on('settings', refresh), on('tick', rebuild), onLang(rebuild)];
   paintChip();
   return { el, refresh, open: openPop, close: closePop, destroy() { closePop(); offs.forEach(f => f()); el.remove(); } };
 }

@@ -37,7 +37,15 @@
 
 @media (max-width: 760px) {
   .tabbar { display: block; flex: none; height: calc(56px + var(--safe-b)); padding: 0 var(--safe-r) var(--safe-b) var(--safe-l); background: var(--surface); border-top: 1px solid var(--border); }
-  html.kb-open .tabbar, .tabbar.kb { display: none; }                 /* .kb: the Android shell shrinks the web view itself, which html.kb-open cannot see */
+  .tabbar {
+    overflow: hidden; opacity: 1;
+    transition: height 200ms var(--ease), padding-bottom 200ms var(--ease), transform 200ms var(--ease), opacity 160ms var(--ease);
+  }
+  html.kb-open .tabbar {
+    height: 0; padding-bottom: 0; border-top-width: 0; opacity: 0; transform: translateY(10px);
+    pointer-events: none; visibility: hidden; transition: height 200ms var(--ease), padding-bottom 200ms var(--ease),
+      transform 180ms var(--ease), opacity 140ms var(--ease), visibility 0s linear 200ms;
+  }
   /* the bar already clears the system navigation bar, so what sits above it must not clear it a second time */
   .shell-content { --safe-b: 0px; }
   /* toasts and the update pill float above the bar instead of covering it */

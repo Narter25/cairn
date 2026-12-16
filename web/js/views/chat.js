@@ -16,6 +16,7 @@ import { getShell } from './shell.js';
 
 register({
   en: {
+    'chat.select': 'Select text', 'chat.select_all': 'Select all', 'chat.copy_failed': 'Use the system Copy action for the selected text.',
     'chat.project': 'Project', 'chat.edited': 'edited', 'chat.voice_msg': 'Voice message', 'chat.show_more': 'Show more', 'chat.show_less': 'Show less',
     'chat.read_aloud': 'Read aloud', 'chat.stop_reading': 'Stop reading', 'chat.regenerate': 'Regenerate', 'chat.info': 'Details', 'chat.save_resend': 'Save and resend',
     'chat.stopped': 'Stopped. You can continue the answer from here.', 'chat.cut_off': 'The answer was cut off.', 'chat.try_other': 'Try another model',
@@ -28,6 +29,7 @@ register({
     'chat.info.duration': 'Duration', 'chat.info.tokens': 'Tokens', 'chat.info.sources': 'Sources', 'chat.info.reasoning': 'Reasoning text'
   },
   ru: {
+    'chat.select': 'Выделить текст', 'chat.select_all': 'Выделить всё', 'chat.copy_failed': 'Скопируйте выделенный текст через системное меню.',
     'chat.project': 'Проект', 'chat.edited': 'изменено', 'chat.voice_msg': 'Голосовое сообщение', 'chat.show_more': 'Показать полностью', 'chat.show_less': 'Свернуть',
     'chat.read_aloud': 'Озвучить', 'chat.stop_reading': 'Остановить озвучивание', 'chat.regenerate': 'Повторить ответ', 'chat.info': 'Подробности', 'chat.save_resend': 'Сохранить и отправить',
     'chat.stopped': 'Остановлено. Можно продолжить ответ с этого места.', 'chat.cut_off': 'Ответ оборвался.', 'chat.try_other': 'Другая модель',
@@ -92,7 +94,7 @@ export function mountChat(slot, chatId) {
   const root = h('section', { class: 'chat', dataset: { panel: 'closed' } });
   const col = h('div', { class: 'chat-col' });
   const scroller = h('div', { class: 'chat-scroll' }, col);
-  const jump = h('button', { type: 'button', class: 'chat-jump glass', hidden: true, title: t('chat.jump'), 'aria-label': t('chat.jump'), onclick: () => scrollToBottom(true) }, icon('arrow-down', { size: 18 }));
+  const jump = h('button', { type: 'button', class: 'chat-jump glass', disabled: true, title: t('chat.jump'), 'aria-label': t('chat.jump'), onclick: () => scrollToBottom(true) }, icon('arrow-down', { size: 18 }));
   const composer = createComposer({ chatId, getChat: () => chat, onSend: send, onStop: stop, isRunning: () => !!run, autofocus: !isTouch(), dropTarget: root });
   root.append(h('div', { class: 'chat-main' }, scroller, h('div', { class: 'chat-foot' }, jump, composer.el)));
   slot.replaceChildren(root);
@@ -105,15 +107,44 @@ export function mountChat(slot, chatId) {
 
   // ───── scrolling: follow the reply only while the reader is at the bottom ─────
   const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90;
-  scroller.addEventListener('scroll', () => { if (performance.now() < smoothUntil) return; stick = nearBottom(); jump.hidden = stick; }, { passive: true });
+  scroller.addEventListener('scroll', () => { if (performance.now() < smoothUntil) return; stick = nearBottom(); jump.disabled = stick; }, { passive: true });
   function scrollToBottom(smooth = false) {
-    stick = true; jump.hidden = true;
+    stick = true; jump.disabled = true;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) smooth = false;
     if (smooth) smoothUntil = performance.now() + 600;
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
   }
-  const follow = () => { if (stick) scroller.scrollTop = scroller.scrollHeight; };
+  // Streaming replaces the last Markdown block. Preserve native selection handles until the reader lets go.
+  let pressed = null;
+  col.addEventListener('pointerdown', e => {
+    // A native long press takes several frames to turn into a selection. Leave the text under the finger intact.
+    if (e.isPrimary && e.button === 0) pressed = e.target.closest('.a-text, .think-body');
+  });
+  const selected = node => {
+    if (pressed && node.contains(pressed)) return true;
+    const selection = document.getSelection();
+    return selection && !selection.isCollapsed && selection.containsNode(node, true);
+  };
+  const pending = new Set();
+  const resume = () => {
+    if (!pending.size) return;
+    for (const render of pending) render();
+  };
+  const release = e => {
+    if (!pressed || e.isPrimary === false) return;
+    pressed = null;
+    requestAnimationFrame(resume);
+  };
+  for (const type of ['pointerup', 'pointercancel', 'blur']) {
+    window.addEventListener(type, release, type !== 'blur');
+    offs.push(() => window.removeEventListener(type, release, type !== 'blur'));
+  }
+  document.addEventListener('selectionchange', resume);
+  offs.push(() => document.removeEventListener('selectionchange', resume));
+  const follow = () => { if (stick && !selected(col)) scroller.scrollTop = scroller.scrollHeight; };
   const ro = new ResizeObserver(follow);
   ro.observe(col);
+  ro.observe(scroller);
 
   // ───── message views ─────
   const act = (name, title, onclick, cls = '') => iconButton(name, { title, size: 16, cls: `sm act ${cls}`.trim(), onclick });
@@ -124,6 +155,31 @@ export function mountChat(slot, chatId) {
   }
   const lastAssistantId = () => { for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'assistant') return messages[i].id; return null; };
 
+  // Separate from the editor: expose the unabridged message without opening the keyboard or changing the draft.
+  let selectionDialog;
+  function selectMessage(text) {
+    const field = h('textarea', { class: 'select-message', readonly: true, inputmode: 'none', spellcheck: 'false',
+      value: text, rows: 1, 'aria-label': t('chat.select') });
+    const all = () => { field.focus({ preventScroll: true }); field.select(); };
+    const copy = button(t('common.copy'), { variant: 'primary', icon: 'copy', async onclick() {
+      const part = field.value.slice(field.selectionStart, field.selectionEnd);
+      if (!part) return;
+      if (await copyText(part)) { dialog.close(); toast(t('common.copied')); }
+      else toast(t('chat.copy_failed'), { type: 'error' });
+    } });
+    const sync = () => { copy.disabled = field.selectionStart === field.selectionEnd; };
+    for (const event of ['select', 'keyup', 'pointerup', 'selectionchange']) field.addEventListener(event, sync);
+    document.addEventListener('selectionchange', sync);
+    const dialog = openModal({ title: t('chat.select'), size: 'text-selection', content: field,
+      footer: [button(t('chat.select_all'), { variant: 'ghost', onclick: all }), copy],
+      onClose() { document.removeEventListener('selectionchange', sync); selectionDialog = null; }
+    });
+    selectionDialog = dialog;
+    field.style.height = `${field.scrollHeight}px`;
+    all();
+    field.scrollTop = 0;
+  }
+
   function userView(m) {
     const text = m.text || '';
     const long = text.length > 1400 || text.split('\n').length > 14;
@@ -131,10 +187,11 @@ export function mountChat(slot, chatId) {
     const more = long ? h('button', { type: 'button', class: 'link-btn bubble-more', onclick: () => { const c = textEl.classList.toggle('clamped'); more.textContent = t(c ? 'chat.show_more' : 'chat.show_less'); } }, t('chat.show_more')) : null;
     const bubble = text || m.voice ? h('div', { class: 'bubble' }, m.voice && h('span', { class: 'voice-badge', title: t('chat.voice_msg') }, icon('mic', { size: 13 })), textEl, more) : null;
     const copyBtn = act('copy', t('common.copy'), () => doCopy(copyBtn, text));
+    const selectBtn = text && act('select-text', t('chat.select'), () => selectMessage(text), 'select-action');
     const editBtn = act('pencil', t('common.edit'), () => startEdit(m, el));
     const el = h('article', { class: 'msg user', dataset: { id: m.id } },
       h('div', { class: 'msg-body' }, m.attachments?.length ? attachmentChips(m.attachments, { chatId }) : null, bubble),
-      h('div', { class: 'msg-actions' }, m.edited && h('span', { class: 'edited' }, t('chat.edited')), text && copyBtn, editBtn));
+      h('div', { class: 'msg-actions' }, m.edited && h('span', { class: 'edited' }, t('chat.edited')), text && copyBtn, selectBtn, editBtn));
     return { el, id: m.id, refreshChrome() { editBtn.disabled = !!run || sending; } };
   }
 
@@ -194,18 +251,15 @@ export function mountChat(slot, chatId) {
       speakBtn = act(speaking ? 'stop' : 'volume', t(speaking ? 'chat.stop_reading' : 'chat.read_aloud'), () => speak({ id: msg.id, text: msg.text }), speaking ? 'active' : '');
       actions.replaceChildren(...[hasText && copyBtn, hasText && speakBtn, isLast && !run && !sending && act('refresh', t('chat.regenerate'), () => regenerate()), act('info', t('chat.info'), () => showInfo(msg))].filter(Boolean));
     }
-    function update(next) {
-      vm = next;
+    function renderBody() {
+      if (selected(body) || selected(thinkBody)) { pending.add(renderBody); return; }
+      pending.delete(renderBody);
       const running = vm.status === 'running';
-      el.dataset.status = vm.status;
-      const showStatus = running && (vm.phase !== 'writing' || !vm.text);
-      status.hidden = !showStatus;
-      if (showStatus) statusText.textContent = phaseLabel(vm.phase, vm.query);
       if (vm.reasoning) {
         const thinking = running && !vm.text;
         const atEnd = thinkBody.scrollHeight - thinkBody.scrollTop - thinkBody.clientHeight < 30;
         think.hidden = false;
-        thinkText.data = vm.reasoning;
+        if (thinkText.data !== vm.reasoning) thinkText.data = vm.reasoning;
         if (!userToggled) think.open = thinking;
         if (thinking && atEnd) thinkBody.scrollTop = thinkBody.scrollHeight;
         paintThink(thinking);
@@ -214,6 +268,15 @@ export function mountChat(slot, chatId) {
       } else { think.hidden = true; if (timer) { clearInterval(timer); timer = 0; } }
       md.setOptions({ sources: vm.sources || [] });
       md.set(vm.text || '', { streaming: running });
+    }
+    function update(next) {
+      vm = next;
+      const running = vm.status === 'running';
+      el.dataset.status = vm.status;
+      const showStatus = running && (vm.phase !== 'writing' || !vm.text);
+      status.hidden = !showStatus;
+      if (showStatus) statusText.textContent = phaseLabel(vm.phase, vm.query);
+      renderBody();
       paintSources(vm.sources);
       paintError();
       actions.hidden = running;
@@ -231,13 +294,19 @@ export function mountChat(slot, chatId) {
     return {
       el, id: first.id, update, paintSpeak, setMsg(m) { msg = m; },
       refreshChrome() { if (!vm) return; lastErr = null; paintError(); if (vm.status !== 'running') paintActions(); },
-      destroy() { if (timer) clearInterval(timer); }
+      destroy() { pending.delete(renderBody); if (timer) clearInterval(timer); }
     };
   }
 
   function makeView(m) { const v = m.role === 'user' ? userView(m) : assistantView(m); views.set(m.id, v); return v; }
   const refreshChrome = () => { for (const v of views.values()) v.refreshChrome?.(); };
-  function addMessage(m) { messages.push(m); col.append(makeView(m).el); refreshChrome(); }
+  function addMessage(m) {
+    messages.push(m);
+    const el = makeView(m).el;
+    el.classList.add('arriving');
+    col.append(el);
+    refreshChrome();
+  }
   function renderAll() {
     for (const v of views.values()) v.destroy?.();
     views.clear();
@@ -296,7 +365,7 @@ export function mountChat(slot, chatId) {
     composer.setRunning(false); panel?.setRunning(false);
     refreshChrome(); follow(); composer.refresh();
     if (m.project?.changed) refreshProject({ autoOpen: true });
-    if (!isTouch()) composer.focus();
+    if (!isTouch() && !selected(col) && !document.querySelector('.modal-backdrop, .mp-layer')) composer.focus();
   }
 
   // ───── loading ─────
@@ -489,7 +558,7 @@ export function mountChat(slot, chatId) {
 
   return {
     destroy() {
-      destroyed = true; detachRun(); ro.disconnect();
+      destroyed = true; detachRun(); ro.disconnect(); selectionDialog?.close();
       offs.forEach(f => f());
       for (const v of views.values()) v.destroy?.();
       composer.destroy(); panel?.destroy(); root.remove();

@@ -77,13 +77,16 @@
 
 /* ── reset ── */
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; height: 100%; }
+html { -webkit-tap-highlight-color: transparent; accent-color: var(--accent); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; height: 100%; }
 body {
   margin: 0; min-height: 100%; font: 400 15px/1.55 var(--font); color: var(--text); background: var(--bg);
   -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overscroll-behavior: none;
 }
 button, input, textarea, select { font: inherit; color: inherit; }
-button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+button, [role="button"], [role="tab"], [role="switch"], .icon-btn { -webkit-user-select: none; user-select: none; }
+input, textarea, [contenteditable="true"] { caret-color: var(--accent-text); }
+:where(button, a, summary, [role="button"], [tabindex]):focus:not(:focus-visible) { outline: none; }
 a { color: var(--accent-text); text-decoration: none; }
 a:hover { text-decoration: underline; text-underline-offset: 2px; }
 img, svg, video, canvas { max-width: 100%; }
@@ -222,7 +225,9 @@ svg.icon { display: block; flex: none; stroke: currentColor; fill: none; stroke-
 }
 :root[data-glass="off"] .menu, :root[data-perf="low"] .menu { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; border-color: var(--border); }
 .menu-item { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 38px; padding: 8px 12px; border-radius: var(--r-s); text-align: left; font-size: 14.5px; color: var(--text); transition: background var(--dur-1); }
-.menu-item:hover, .menu-item:focus-visible { background: var(--surface-2); outline: 0; }
+.menu-item { transition: background var(--dur-1) var(--ease), transform var(--dur-1) var(--ease); }
+.menu-item:active { transform: scale(.98); }
+.menu-item:hover, .menu-item:focus-visible { background: var(--surface-2); outline-offset: -2px; }
 .menu-item.danger { color: var(--danger); }
 .menu-item[disabled] { opacity: .45; pointer-events: none; }
 .menu-item .grow { min-width: 0; }
@@ -313,5 +318,5 @@ html.modal-open .toast.leaving { animation-name: toast-out-top; }
 @keyframes toast-out-top { to { opacity: 0; transform: translateY(-8px) scale(.97); } }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; transition-delay: 0s !important; animation-delay: 0s !important; scroll-behavior: auto !important; }
 }

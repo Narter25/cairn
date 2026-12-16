@@ -9,7 +9,8 @@
 .chat-col { width: min(100%, 740px); margin: 0 auto; padding: 8px 16px 32px; display: flex; flex-direction: column; gap: 20px; }
 .chat-foot { position: relative; flex: none; padding: 0 12px calc(20px + var(--safe-b)); }
 .chat-foot .composer { width: min(100%, 740px); margin: 0 auto; }
-.chat-jump { position: absolute; left: 50%; bottom: calc(100% + 6px); z-index: 5; width: 38px; height: 38px; margin-left: -19px; display: grid; place-items: center; border-radius: 50%; color: var(--text-2); }
+.chat-jump:disabled { opacity: 0; transform: translateY(6px) scale(.92); pointer-events: none; visibility: hidden; transition-delay: 0s, 0s, var(--dur-2); }
+.chat-jump { transition: opacity var(--dur-2), transform var(--dur-2) var(--ease), visibility 0s; position: absolute; left: 50%; bottom: calc(100% + 6px); z-index: 5; width: 38px; height: 38px; margin-left: -19px; display: grid; place-items: center; border-radius: 50%; color: var(--text-2); }
 .chat-skel { display: grid; gap: 12px; padding-top: 12px; }
 .chat-skel .skeleton { height: 18px; }
 .chat-skel .skeleton:nth-child(2) { width: 82%; }
@@ -26,11 +27,26 @@
 
 /* ── messages ── */
 .msg { display: flex; flex-direction: column; min-width: 0; }
+.msg.arriving, .editor, .a-error:not([hidden]) { animation: message-in var(--dur-2) var(--ease); }
+@keyframes message-in { from { opacity: 0; transform: translateY(6px); } }
 .msg.cv { content-visibility: auto; contain-intrinsic-size: auto 140px; }
 .msg.user { align-items: flex-end; }
 .msg-body { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: min(88%, 640px); min-width: 0; }
 .bubble { position: relative; padding: 10px 15px; border-radius: 18px; background: var(--surface-2); line-height: 1.55; overflow-wrap: anywhere; }
 .bubble-text { white-space: pre-wrap; }
+.a-text, .think-body, .bubble-text, .select-message { -webkit-user-select: text; user-select: text; cursor: text; }
+.msg-actions, .a-status, .code-head { -webkit-user-select: none; user-select: none; }
+.select-message {
+  display: block; width: 100%; min-height: 5em; max-height: min(52vh, 480px); padding: 0;
+  border: none; background: transparent; resize: none; font-size: 16px; line-height: 1.65;
+  white-space: pre-wrap; overflow-wrap: anywhere; overscroll-behavior: contain;
+}
+.modal.text-selection .modal-body { padding-block: 14px; }
+.modal.text-selection .modal-foot { justify-content: space-between; flex-wrap: wrap; }
+@media (max-width: 380px) {
+  .modal.text-selection .modal-foot { padding-inline: 12px; gap: 4px; }
+  .modal.text-selection .btn { padding-inline: 10px; font-size: 14px; }
+}
 .bubble-text.clamped { max-height: 15em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 72%, transparent); mask-image: linear-gradient(#000 72%, transparent); }
 .bubble-more { display: block; margin-top: 4px; font-size: 13px; }
 .voice-badge { display: inline-flex; margin-right: 6px; color: var(--accent-text); vertical-align: -2px; }
@@ -38,6 +54,8 @@
 .msg:hover .msg-actions, .msg:focus-within .msg-actions, .msg:last-child .msg-actions { opacity: 1; }
 @media (hover: none) { .msg-actions { opacity: 1; } }
 .msg.user .msg-actions { justify-content: flex-end; }
+.msg.assistant .msg-actions:not([hidden]) { animation: fade var(--dur-2) var(--ease); }
+@media (pointer: coarse) { .msg-actions .act { --s: 38px; } }
 .msg-actions[hidden] { display: none; }
 .act { --s: 30px; color: var(--muted); }
 .act:hover, .act.active { color: var(--text); }
@@ -84,27 +102,49 @@
 .home .cmp-input { min-height: 54px; }
 .cmp-input { width: 100%; min-height: 28px; max-height: 40vh; padding: 4px 0; border: 0; outline: 0; resize: none; background: transparent; color: var(--text); font-size: 16px; line-height: 1.5; }
 .cmp-input::placeholder { color: var(--muted); }
-.cmp-bar { display: flex; align-items: center; gap: 5px; }
-.cmp-btn { --s: 40px; color: var(--text-2); }
+.cmp-bar { --tool-size: 40px; display: flex; align-items: center; gap: 5px; }
+.cmp-btn { --s: var(--tool-size); flex: none; color: var(--text-2); }
 .cmp-bar > .cmp-btn { border: 1px solid var(--border); }
 .cmp-btn:hover:not([disabled]) { color: var(--text); }
-.cmp-right, .cmp-voice { display: flex; align-items: center; gap: 4px; }
-.cmp-live, .cmp-send { color: var(--accent-ink); background: var(--accent); }
-.cmp-live:hover:not([disabled]) { color: var(--accent-ink); background: var(--accent-hover); }
-.cmp-send { display: none; place-items: center; width: 40px; height: 40px; border-radius: 50%; transition: transform var(--dur-2), background var(--dur-2); }
-.cmp-right[data-send="on"] .cmp-send { display: grid; animation: pop var(--dur-2) var(--ease); }
-.cmp-right[data-send="on"] .cmp-send:hover { background: var(--accent-hover); }
-.cmp-right[data-send="on"] .cmp-send:active { transform: scale(.9); transition-duration: .12s; }
-.cmp-right[data-send="on"] .cmp-send[disabled] { opacity: .38; pointer-events: none; }
-.cmp-send.running { color: var(--bg); background: var(--text); }
+/* Only the glyph changes. Keep the row, the button and its focus ring in place. */
+.cmp-right { flex: none; display: flex; align-items: center; gap: 4px; }
+.cmp-action {
+  touch-action: manipulation; display: grid; place-items: center; width: var(--tool-size); height: var(--tool-size); border-radius: 50%;
+  color: var(--accent-ink); background: var(--accent);
+  transition: background-color var(--dur-2), color var(--dur-2), opacity var(--dur-2), transform var(--dur-2) var(--ease);
+}
+.cmp-action:hover { background: var(--accent-hover); }
+.cmp-action:active { transform: scale(.93); transition-duration: .12s; }
+.cmp-action:disabled { opacity: .4; pointer-events: none; }
+.cmp-action[data-mode="stop"] { color: var(--bg); background: var(--text); }
+.cmp-action .icon {
+  grid-area: 1 / 1; pointer-events: none; opacity: 0; transform: scale(.62);
+  transition: opacity 160ms ease-in-out, transform 230ms var(--ease);
+}
+.cmp-action[data-mode="live"] .wave, .cmp-action[data-mode="send"] .arrow, .cmp-action[data-mode="stop"] .stop {
+  opacity: 1; transform: none;
+}
+/* Each pair of waveform bars traces one stroke of the arrow. Other engines crossfade the two glyphs. */
+@supports (d: path("M0 0L1 1")) {
+  .cmp-action .arrow { display: none; }
+  .cmp-action[data-mode="send"] .wave { opacity: 1; transform: none; }
+  .cmp-action .wave path { transition: d 260ms cubic-bezier(.3, 0, .15, 1); }
+  .cmp-action[data-mode="send"] .wave path { d: path("M8.5 8.5L5 12M12 5L8.5 8.5M12 5L12 12M12 12L12 19M12 5L15.5 8.5M15.5 8.5L19 12"); }
+}
 .cmp-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--r-m); font-size: 13.5px; background: var(--accent-soft); }
 .cmp-rec { display: none; }
 .cmp-card.recording .cmp-input, .cmp-card.recording .cmp-bar { display: none; }
-.cmp-card.recording .cmp-rec { display: block; }
+.cmp-card.recording .cmp-rec { display: block; animation: pop var(--dur-2) var(--ease); }
 
 /* ── model picker ── */
 .model-picker { margin-left: auto; min-width: 0; }
-.mp-chip { display: flex; align-items: center; max-width: 100%; gap: 7px; height: 40px; padding: 0 8px; border-radius: var(--r-s); font-size: 14px; font-weight: 500; color: var(--text-2); }
+.mp-chip { transition: transform var(--dur-1) var(--ease), background var(--dur-2); display: flex; align-items: center; max-width: 100%; gap: 7px; height: 40px; padding: 0 8px; border-radius: var(--r-s); font-size: 14px; font-weight: 500; color: var(--text-2); }
+.mp-caption { display: grid; min-width: 0; position: relative; }
+.mp-caption-text { min-width: 0; display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.mp-caption-text.incoming { animation: caption-in 220ms var(--ease); }
+.mp-caption-text.outgoing { position: absolute; right: 0; top: 0; max-width: 100%; pointer-events: none; animation: caption-out 140ms var(--ease) forwards; }
+@keyframes caption-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes caption-out { to { opacity: 0; transform: translateY(-6px); } }
 .mp-chip .icon { flex: none; transition: transform var(--dur-2) var(--ease); }
 .mp-chip[aria-expanded="true"] > .icon:last-child { transform: rotate(180deg); }
 .mp-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -134,12 +174,18 @@
 }
 .mp-heading { display: flex; align-items: baseline; justify-content: space-between; margin: 8px 12px 12px; color: var(--muted); font-size: 12px; }
 .mp-heading h2 { margin: 0; font: 500 21px/1.2 var(--serif); letter-spacing: -.02em; color: var(--text); }
-.mp-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.mp-list { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.mp-list::before {
+  content: ""; pointer-events: none; position: absolute; inset: 0 0 auto; z-index: -1;
+  background: var(--accent-soft); border: 1px solid var(--accent-ring); border-radius: var(--r-m);
+  height: var(--row-height, 0px); transform: translateY(var(--row-y, 0px));
+  transition: transform 230ms var(--ease), height 230ms var(--ease);
+}
 .mp-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--r-m); text-align: left; transition: background var(--dur-1), border-color var(--dur-1); }
-.mp-row:hover { background: var(--surface-2); }
-.mp-row.active { background: var(--accent-soft); border-color: var(--accent-ring); }
+@media (hover: hover) { .mp-row:hover:not(.active) { background: var(--surface-2); } }
+.mp-row:active .mp-main { transform: scale(.98); }
 .mp-row[disabled] { opacity: .5; pointer-events: none; }
-.mp-main { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.mp-main { transition: transform var(--dur-1) var(--ease); transform-origin: left center; display: grid; flex: 1; min-width: 0; gap: 2px; }
 .mp-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .mp-top b { font-weight: 640; }
 .mp-eye { display: inline-flex; color: var(--muted); }
@@ -148,7 +194,10 @@
 .mp-note { font-size: 12px; color: var(--muted); }
 .mp-note.bad { color: var(--danger); }
 .mp-side .progress { height: 4px; }
-.mp-check { color: var(--accent-text); flex: none; }
+.mp-check { color: var(--accent-text); flex: none; opacity: 0; transform: scale(.6); transition: opacity var(--dur-2), transform var(--dur-2) var(--ease); }
+.mp-row.active .mp-check { opacity: 1; transform: none; }
+.mp-options .segmented, .mp-hint span { animation: caption-in var(--dur-2) var(--ease); }
+.mp-hint span { display: block; }
 .mp-label { margin: 12px 12px 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .mp-pop .segmented { display: flex; margin: 0 12px; }
 .mp-pop .segmented > button { flex: 1; padding-inline: 5px; min-height: 34px; }
@@ -159,5 +208,5 @@
   .mp-pop .segmented > button { font-size: 12px; padding-inline: 2px; }
   .mp-pop .mp-side { width: 66px; }
 }
-.mp-hint { margin: 8px 12px 0; font-size: 12.5px; color: var(--muted); }
+.mp-hint { min-height: 3.1em; margin: 8px 12px 0; font-size: 12.5px; color: var(--muted); }
 .mp-foot { margin: 12px 12px 4px; font-size: 12px; color: var(--muted); }

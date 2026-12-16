@@ -46,6 +46,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsAnimation;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
@@ -177,6 +178,7 @@ public class MainActivity extends Activity {
         }
     };
     private int insetTop;                               // px, the status bar (and a camera cut-out)
+    private int imeAnimations;
     private int insetBottom;                            // px, the navigation bar; 0 while the keyboard is up
     private int insetLeft;                              // px, a side navigation bar (landscape) or a camera cut-out
     private int insetRight;
@@ -1130,11 +1132,36 @@ public class MainActivity extends Activity {
         }
         if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
         applyBarIcons(lightPage);
+        if (Build.VERSION.SDK_INT >= 30) followKeyboard();
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            readInsets(insets);
+            // During an IME animation Android sends the final size here before the first frame.
+            if (imeAnimations == 0) readInsets(insets);
             return insets;
         });
         root.requestApplyInsets();
+    }
+
+    @android.annotation.TargetApi(30)
+    private void followKeyboard() {
+        root.setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            @Override
+            public void onPrepare(WindowInsetsAnimation animation) {
+                if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) imeAnimations++;
+            }
+
+            @Override
+            public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> running) {
+                if (imeAnimations > 0) readInsets(insets);
+                return insets;
+            }
+
+            @Override
+            public void onEnd(WindowInsetsAnimation animation) {
+                if ((animation.getTypeMask() & WindowInsets.Type.ime()) == 0) return;
+                imeAnimations = Math.max(0, imeAnimations - 1);
+                if (imeAnimations == 0) root.requestApplyInsets();
+            }
+        });
     }
 
     /** The page reported its colour: bar icons, the window and the frame around the page follow it, and it is remembered for the next start. */
@@ -1204,8 +1231,10 @@ public class MainActivity extends Activity {
             int system = insets.getSystemWindowInsetBottom();
             keyboard = system > nav ? system : 0;
         }
+        int bottom = keyboard > 0 ? 0 : nav;
+        boolean barsChanged = insetTop != top || insetBottom != bottom || insetLeft != left || insetRight != right;
         insetTop = top;
-        insetBottom = keyboard > 0 ? 0 : nav;
+        insetBottom = bottom;
         insetLeft = left;
         insetRight = right;
         if (web != null) {
@@ -1216,7 +1245,7 @@ public class MainActivity extends Activity {
             }
         }
         panel.setPadding(dp(32) + left, dp(32) + top, dp(32) + right, dp(32) + (keyboard > 0 ? keyboard : nav));
-        pushInsets();
+        if (barsChanged) pushInsets();
     }
 
     /** Tells the page how big the bars and the cut-out are, in CSS pixels (the page uses them as --cairn-sat, -sab, -sal and -sar). */

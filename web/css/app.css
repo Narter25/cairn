@@ -63,9 +63,11 @@
   transform: translateX(-102%); visibility: hidden; transition: transform var(--dur-3) var(--ease), visibility 0s linear var(--dur-3);
 }
 .shell[data-sb="open"] .sidebar { transform: none; visibility: visible; transition-delay: 0s; }
-.shell-main { flex: 1; min-width: 0; height: var(--vvh, 100dvh); display: flex; flex-direction: column; }
+.kb-step .shell { transition: height 210ms var(--ease); }
+.shell-main { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; }
 .shell-content { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; padding: 0 var(--safe-r) 0 var(--safe-l); }   /* keeps the page clear of a side navigation bar or a camera cut-out in landscape */
 .sb-backdrop { display: none; }
+@media (min-width: 761px) { .shell-main { transition: margin-left var(--dur-3) var(--ease); } }
 @media (min-width: 761px) { .shell[data-sb="open"] .shell-main { margin-left: var(--sb-w); } .shell[data-sb="open"] .tb-menu { display: none; } .shell[data-sb="open"] .shell-content { padding-left: 0; } }   /* the docked sidebar already stays clear of the left edge */
 @media (max-width: 760px) {
   .sidebar { width: min(86vw, 330px); box-shadow: var(--shadow-3); }
@@ -75,7 +77,7 @@
 
 .sb-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 2px 21px 0; }
 .sb-brand { display: flex; align-items: center; gap: 7px; padding: 4px 6px; border-radius: var(--r-s); font: 600 25px/1 var(--serif); letter-spacing: -.045em; }
-.sb-link, .sb-search { display: flex; align-items: center; min-height: 42px; gap: 12px; padding: 0 12px; font-size: 14px; font-weight: 500; border-radius: var(--r-s); }
+.sb-link, .sb-search { transition: background var(--dur-2), color var(--dur-2); display: flex; align-items: center; min-height: 42px; gap: 12px; padding: 0 12px; font-size: 14px; font-weight: 500; border-radius: var(--r-s); }
 .sb-link:hover, .sb-link.selected, .sb-search:hover, .sb-search:focus-within { background: var(--surface-3); }
 .sb-new .icon { color: var(--accent-ink); background: var(--accent); border-radius: 50%; padding: 3px; }
 .sb-search { cursor: text; }
@@ -135,7 +137,9 @@
 }
 @media (max-width: 760px) {
   .home { gap: 0; padding: 0 12px 12px; }
-  .home-hero { flex: 1; flex-direction: column; padding: 18px 0 12vh; }
+  .home-hero { flex: 1; flex-direction: column; padding: 18px 0 12vh; transition: padding 200ms var(--ease), gap 200ms var(--ease); }
+  .home-hero .logo { transition: width 200ms var(--ease), height 200ms var(--ease); }
+  .home-greet { transition: font-size 200ms var(--ease); }
   .home-composer { width: 100%; margin-bottom: 0; }
   .home::before, .auth::before { height: min(210px, 46vw); background-size: auto 100%; background-position: 81% bottom; }
   .home::before { bottom: 95px; }
@@ -143,16 +147,21 @@
   .tb-title { text-align: center; }
 }
 @media (max-height: 550px) {
-  .home::before, .auth::before { display: none; }
-  .home, .home-hero { padding-block: 8px; gap: 12px; }
-  .home-hero { flex-direction: row; }
-  .home-greet { font-size: 23px; }
+  .auth::before, html:not(.kb-open) .home::before { opacity: 0; }
+  html:not(.kb-open) :is(.home, .home-hero) { padding-block: 8px; gap: 12px; }
+  html:not(.kb-open) .home-hero { flex-direction: row; }
+  html:not(.kb-open) .home-greet { font-size: 23px; }
 }
-html.kb-open .home-hero { padding-bottom: 12px; }
-html.kb-open .home::before { display: none; }
+@media (max-width: 760px) {
+  .home, .chat-foot { transition: padding-bottom 200ms var(--ease); }
+  html.kb-open .home-hero { padding-block: 8px; gap: 8px; }
+  html.kb-open .home-hero .logo { width: 35px; height: 35px; }
+  html.kb-open .home-greet { font-size: 23px; }
+}
+html.kb-open[data-chat-background] .home::before { opacity: 0; }
 
 /* Local timers */
-.timer-toggle { min-height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--text-2); border-radius: var(--r-m); }
+.timer-toggle { transition: color var(--dur-2), background var(--dur-2); min-height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--text-2); border-radius: var(--r-m); }
 .timer-toggle:hover { background: var(--surface-2); }
 .timer-toggle.has-time { color: var(--accent-text); background: var(--accent-soft); }
 .timer-toggle.finished { background: var(--accent); color: var(--accent-ink); }

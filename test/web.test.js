@@ -458,6 +458,71 @@ describe('animations', () => {
   const nav = read('css/nav.css');
   const dur = (n) => Number(new RegExp(`--dur-${n}: (\\d+)ms`).exec(base)?.[1]);
 
+  it('keeps one composer action for voice, sending and stopping, including when ASR is off', () => {
+    const r = underBrowserStub(`
+      const { S } = await load('js/state.js');
+      const { createComposer } = await load('js/views/composer.js');
+      const nodes = [];
+      globalThis.Node = class {
+        constructor() { nodes.push(this); this.dataset = {}; this.style = {}; this.childNodes = []; this.classList = { toggle: noop }; }
+        append(node) { this.childNodes.push(node); }
+        replaceChildren() { this.childNodes.length = 0; }
+        setAttribute(k,v) { this[k] = v; }
+        addEventListener(k,f) { this[k] = f; }
+        focus() {}
+      };
+      Object.assign(document, { createElement: () => new Node(), createElementNS: () => new Node(), createTextNode: String });
+      Object.assign(globalThis, { innerHeight: 840, getComputedStyle: () => ({ position: 'relative' }) });
+      S.user = { id: 'alice' }; S.features.asr = false;
+      let running = false, stopped = false, sent;
+      const c = createComposer({ isRunning: () => running, onSend: p => { sent = p.text; }, onStop: () => { stopped = true; } });
+      const action = nodes.find(n => n.className === 'cmp-action');
+      const mode = () => [action.dataset.mode, action.disabled];
+      const states = [mode()];
+      c.setText('  '); states.push(mode());
+      c.setText('hello'); states.push(mode());
+      await action.click(); states.push(mode());
+      S.features.asr = true; c.refresh(); states.push(mode());
+      running = true; c.setRunning(); c.setText('draft'); states.push(mode());
+      action.click(); running = false; c.setRunning(); states.push(mode());
+      return { states, sent, stopped, draft: c.getText(), buttons: nodes.filter(n => n.className === 'cmp-action').length };
+    `);
+    assert.deepEqual(r, {
+      states: [['live', true], ['live', true], ['send', false], ['live', true], ['live', false], ['stop', false], ['send', false]],
+      sent: 'hello', stopped: true, draft: 'draft', buttons: 1
+    });
+  });
+
+  it('eases keyboard jumps, tracks continuous frames and ignores pinch zoom and read-only text', () => {
+    const r = underBrowserStub(`
+      const values = {};
+      let resize, frame;
+      document.documentElement = { style: { setProperty(k,v) { values[k] = v; } }, classList: { toggle(k,v) { values[k] = !!v; } } };
+      Object.assign(globalThis, {
+        innerHeight: 840, innerWidth: 390, matchMedia: () => ({ matches: true }),
+        visualViewport: { height: 840, scale: 1, addEventListener(k,f) { if (k === 'resize') resize = f; } },
+        requestAnimationFrame(f) { frame = f; return 1; }
+      });
+      await load('js/viewport.js');
+      function step(h, visible = h, zoom = 1) {
+        innerHeight = h; visualViewport.height = visible; visualViewport.scale = zoom;
+        resize(); frame();
+        return [values['--vvh'], values['kb-open'], values['kb-step']];
+      }
+      document.activeElement = { tagName: 'TEXTAREA' };
+      const results = [step(510), step(490), step(490, 260, 2)];
+      document.activeElement = null;
+      results.push(step(840), step(840, 500), step(840));
+      document.activeElement = { tagName: 'TEXTAREA', readOnly: true };
+      results.push(step(560));
+      return results;
+    `);
+    assert.deepEqual(r, [
+      ['510px', true, true], ['490px', true, false], ['490px', true, false],
+      ['840px', false, true], ['500px', true, true], ['840px', false, true], ['560px', false, false]
+    ]);
+  });
+
   /** `leave()` from ui.js, run against a fake layer and a fake clock. */
   function fakeLeave() {
     const src = /\nfunction leave\(layer\) \{[\s\S]*?\n\}\n/.exec(ui)?.[0];

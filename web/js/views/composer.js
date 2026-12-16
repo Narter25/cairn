@@ -43,10 +43,13 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
   const note = h('div', { class: 'cmp-note', hidden: true, role: 'status' });
   const attachBtn = iconButton('plus', { cls: 'cmp-btn', onclick: () => onAttach() });
   const micBtn = iconButton('mic', { cls: 'cmp-btn cmp-mic', onclick: () => startRec() });
-  const liveBtn = iconButton('waveform', { cls: 'cmp-btn cmp-live', onclick: () => startLive() });
-  const sendBtn = h('button', { type: 'button', class: 'cmp-send', tabindex: '-1', 'aria-hidden': 'true', onclick: () => (isRunning?.() ? onStop?.() : submit()) });
-  // The send action takes the place of live voice, leaving enough room for the model picker.
-  const right = h('div', { class: 'cmp-right', dataset: { send: 'off' } }, h('div', { class: 'cmp-voice' }, micBtn, liveBtn), sendBtn);
+  // The same focus target and hit area handle all three states, even if a transition is reversed.
+  const action = h('button', { type: 'button', class: 'cmp-action', onclick() {
+    if (action.dataset.mode === 'stop') return onStop?.();
+    if (action.dataset.mode === 'send') return submit();
+    startLive();
+  } }, icon('waveform', { size: 21, cls: 'wave' }), icon('arrow-up', { size: 21, cls: 'arrow' }), icon('stop', { size: 21, cls: 'stop' }));
+  const right = h('div', { class: 'cmp-right' }, micBtn, action);
   const card = h('div', { class: 'cmp-card' }, att.el, ta, recHost, h('div', { class: 'cmp-bar' }, attachBtn, picker.el, right));
   const el = h('div', { class: 'composer' }, card, note);
   const removeDropZone = installDropZone(dropTarget || el, att);
@@ -56,19 +59,13 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
   const canSend = () => !!(ta.value.trim() || att.ids().length) && !att.busy() && (!limit() || (!att.items().length && parseCommand(ta.value.trim()))) && !reason && !sending;
   function paintSend() {
     const running = !!isRunning?.();
-    const show = running || !!(ta.value.trim() || att.ids().length);
-    right.dataset.send = show ? 'on' : 'off';
-    liveBtn.hidden = show;
-    sendBtn.tabIndex = show ? 0 : -1; sendBtn.setAttribute('aria-hidden', String(!show));
-    const mode = running ? 'stop' : 'send';
-    if (sendBtn.dataset.mode !== mode) {
-      sendBtn.dataset.mode = mode;
-      sendBtn.classList.toggle('running', running);
-      sendBtn.replaceChildren(icon(running ? 'stop' : 'arrow-up', { size: 21 }));
-      const label = t(running ? 'common.stop' : 'common.send');
-      sendBtn.title = label; sendBtn.setAttribute('aria-label', label);
-    }
-    sendBtn.disabled = !show || (!running && !canSend());
+    const mode = running ? 'stop' : (ta.value.trim() || att.ids().length) ? 'send' : 'live';
+    micBtn.disabled = running || sending || S.features.asr === false;
+    action.disabled = mode === 'live' ? micBtn.disabled : mode === 'send' && !canSend();
+    if (action.dataset.mode !== mode) action.dataset.mode = mode;
+    const label = t(mode === 'stop' ? 'common.stop' : mode === 'send' ? 'common.send' : 'composer.live');
+    action.title = mode === 'live' && S.features.asr === false ? t('composer.no_asr') : label;
+    action.setAttribute('aria-label', label);
   }
   function paintNote() {
     const lim = limit();
@@ -83,10 +80,9 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
   function paintStatic() {
     ta.placeholder = placeholder ?? t('composer.placeholder', { name: S.app.assistant || 'Cairn' });
     ta.setAttribute('aria-label', ta.placeholder);
-    for (const [b, key] of [[attachBtn, 'composer.attach'], [micBtn, 'composer.mic'], [liveBtn, 'composer.live']]) { b.title = t(key); b.setAttribute('aria-label', t(key)); }
+    for (const [b, key] of [[attachBtn, 'composer.attach'], [micBtn, 'composer.mic']]) { b.title = t(key); b.setAttribute('aria-label', t(key)); }
     const noAsr = S.features.asr === false;
-    micBtn.disabled = liveBtn.disabled = noAsr;
-    if (noAsr) { micBtn.title = liveBtn.title = t('composer.no_asr'); }
+    if (noAsr) { micBtn.title = t('composer.no_asr'); }
   }
   function paintAll() { paintStatic(); paintNote(); paintSend(); picker.refresh(); }
 

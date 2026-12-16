@@ -104,25 +104,9 @@ export function createTabbar({ openChats, openSettings } = {}) {
     syncChats();
   }
 
-  // ── keyboard: browsers report it as html.kb-open (js/viewport.js) and css/nav.css hides the bar for that. The Android shell
-  // shrinks the web view itself, which that check cannot see, so a text field in focus plus a window that has become clearly
-  // shorter than it was counts as a keyboard too (the bar comes back as soon as the window is tall again, even while the field keeps focus).
   const root = document.documentElement;
-  const touch = matchMedia('(pointer: coarse)');
-  const editable = (n) => !!n && (n.isContentEditable || n.tagName === 'TEXTAREA' || (n.tagName === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|file|color|image)$/i.test(n.type)));
-  let tall = innerHeight; let width = innerWidth;
-  function syncKeyboard() {
-    const editing = touch.matches && editable(document.activeElement);
-    if (innerWidth !== width) { width = innerWidth; tall = innerHeight; }     // rotated or resized: measure again
-    if (!editing) tall = innerHeight;
-    const kb = editing && tall - innerHeight > 120;
-    el.classList.toggle('kb', kb);
-    root.classList.toggle('has-tabbar', !kb);
-  }
-
-  syncSelection(); paintText(); syncKeyboard();
-  const listen = (target, ev, fn) => { target.addEventListener(ev, fn); offs.push(() => target.removeEventListener(ev, fn)); };
-  listen(window, 'resize', syncKeyboard); listen(document, 'focusin', syncKeyboard); listen(document, 'focusout', () => setTimeout(syncKeyboard, 0));
+  root.classList.add('has-tabbar');
+  syncSelection(); paintText();
   offs.push(
     on('route', () => { syncSelection(); syncChats(); }),
     on('chats', syncChats), on('runs', syncChats), on('sidebar', syncChats),
