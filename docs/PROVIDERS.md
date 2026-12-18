@@ -120,7 +120,7 @@ MAIL_FROM="Cairn <verified-sender@example.com>"
 (*Emails → Addresses*, шестерёнка), дальше обычный SMTP: `SMTP_HOST=smtp-ИМЯ.alwaysdata.net`, `SMTP_PORT=465`, `SMTP_SECURE=ssl`, `SMTP_USER` и `MAIL_FROM` — этот же адрес. Без домена, карты и сторонних
 регистраций. Минусы: письма идут с общего домена `alwaysdata.net` и могут попадать в «Спам», а в режиме без платёжных данных их число может быть ограничено.
 
-`MAIL_TRANSPORT=file` — только для проверки: письма пишутся в `data/outbox/*.eml` и никуда не уходят.
+`MAIL_TRANSPORT=file` — только для проверки: письма шифруются в `data/outbox/*.eml` и никуда не уходят. Для локальной проверки используйте `npm run admin -- read-mail ИМЯ.eml`.
 
 Пока почта не настроена, пароль можно сбросить вручную: `npm run admin -- passwd имя`.
 

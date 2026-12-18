@@ -6,6 +6,11 @@ import path from 'node:path';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 
+// Keep all default storage keys, including those of child processes, in a disposable home.
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cairn-test-home-'));
+process.env.HOME = home;
+process.on('exit', () => fs.rmSync(home, { recursive: true, force: true }));
+
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export function freePort() {
@@ -16,7 +21,7 @@ export async function startServer({ env = {}, port = null } = {}) {
   port ||= await freePort();
   // the mock services use port+1000: make sure it is free as well
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cairn-test-'));
-  const child = spawn(process.execPath, [path.join(ROOT, 'tools/dev-mock.js'), String(port), dir], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(ROOT, 'tools/dev-mock.js'), String(port), dir], { env: { ...process.env, DATA_KEY_FILE: '', CAPTCHA_MODE: 'off', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', d => { out += d; });
   child.stderr.on('data', d => { out += d; });

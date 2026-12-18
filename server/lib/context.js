@@ -1,5 +1,6 @@
 // Builds the prompt for one engine within its token budget: system prompt, project snapshot, search
 // results, conversation (with a rolling summary of what no longer fits), attachments and images.
+import { vault } from './vault.js';
 import fsp from 'node:fs/promises';
 import { estimateTokens, clipMiddle, terms } from './text.js';
 import * as files from './files.js';
@@ -192,7 +193,7 @@ async function loadGroup(uid, metas, budget, withImages) {
       const pages = await files.pageImages(uid, meta);
       for (const [i, path] of pages.entries()) {
         try {
-          await add((await fsp.stat(path)).size, () => fsp.readFile(path), { mime: 'image/png', name: `${meta.name} page ${i + 1}` });
+          await add((await fsp.stat(path)).size, () => vault().read(path), { mime: 'image/png', name: `${meta.name} page ${i + 1}` });
         } catch { /* missing */ }
       }
     }

@@ -35,6 +35,12 @@ register({
     'set.push_app_d': 'A notification when a reply is ready while the app is in the background. It works as long as Android keeps the app running.', 'set.push_app_old': 'Update the Cairn app (version 1.1 or later) to get notifications.', 'set.test_app': 'Switch to another app now: the test notification arrives in 5 seconds.',
     'set.sound': 'Sound', 'set.sound_d': 'A short chime when a reply finishes in another chat.', 'set.test_push': 'Send a test notification', 'set.test_sent': 'Test notification sent.', 'set.test_none': 'No device is subscribed yet. Turn push on first.',
     'set.signin_mail': 'Sign-in alerts', 'set.signin_mail_d': 'We e-mail you when your account is signed in to from a browser or device it has not seen before.', 'set.signin_mail_off': 'E-mail is not configured on this server, so sign-in alerts are not sent.',
+    'set.factor': 'Two-factor authentication', 'set.factor_enable': 'Set up', 'set.factor_disable': 'Turn off',
+    'set.factor_on': 'On. New sign-ins require your password and a one-time code.', 'set.factor_off': 'Use a code from an authenticator app as a second step.',
+    'set.factor_key': 'Add this setup key to your authenticator app. Choose a time-based code (TOTP).',
+    'set.factor_codes': 'Save these one-time recovery codes in a safe place. They are shown only now. Never send these codes or the key in chat.',
+    'set.factor_confirm': 'Enter the six digits from your app within 10 minutes', 'set.factor_save': 'Enable protection',
+    'set.factor_sessions': 'Other devices will be signed out.', 'set.factor_cancel': 'Cancel', 'set.factor_done': 'Two-factor authentication enabled.', 'set.factor_removed': 'Two-factor authentication disabled.',
     'set.password': 'Change password', 'set.new_password': 'New password', 'set.repeat_password': 'Repeat new password', 'set.password_hint': 'At least 8 characters. Other devices will be signed out.', 'set.password_mismatch': 'The passwords do not match.',
     'set.password_changed': 'Password changed. Other devices were signed out.', 'set.sessions': 'Devices', 'set.sessions_d': 'Where your account is signed in.', 'set.this_device': 'This device', 'set.revoke_others': 'Sign out other devices',
     'set.revoke_confirm': 'Sign out all other devices?', 'set.revoke_text': 'Everyone else using your account will have to sign in again.', 'set.revoked': 'Other devices were signed out.', 'set.now': 'Active now', 'set.unknown_device': 'Unknown device',
@@ -65,6 +71,12 @@ register({
     'set.push_app_d': 'Уведомление, когда ответ готов, а приложение свёрнуто. Работает, пока Android держит приложение запущенным.', 'set.push_app_old': 'Обновите приложение Cairn (версия 1.1 или новее), чтобы получать уведомления.', 'set.test_app': 'Теперь переключитесь в другое приложение: тестовое уведомление придёт через 5 секунд.',
     'set.sound': 'Звук', 'set.sound_d': 'Короткий сигнал, когда ответ завершился в другом чате.', 'set.test_push': 'Отправить тестовое уведомление', 'set.test_sent': 'Тестовое уведомление отправлено.', 'set.test_none': 'Ни одно устройство пока не подписано. Сначала включите push.',
     'set.signin_mail': 'Уведомления о входе', 'set.signin_mail_d': 'Мы пишем вам на e-mail, когда в аккаунт входят с браузера или устройства, которых он раньше не видел.', 'set.signin_mail_off': 'Почта на сервере не настроена, поэтому уведомления о входе не отправляются.',
+    'set.factor': 'Двухфакторная аутентификация', 'set.factor_enable': 'Настроить', 'set.factor_disable': 'Отключить',
+    'set.factor_on': 'Включена. При новом входе понадобятся пароль и одноразовый код.', 'set.factor_off': 'Добавьте к паролю код из приложения-аутентификатора.',
+    'set.factor_key': 'Введите этот ключ в приложении-аутентификаторе. Выберите код по времени (TOTP).',
+    'set.factor_codes': 'Сохраните одноразовые резервные коды в надёжном месте. Они видны только сейчас. Не отправляйте коды и ключ в чат.',
+    'set.factor_confirm': 'Введите шесть цифр из приложения в течение 10 минут', 'set.factor_save': 'Включить защиту',
+    'set.factor_sessions': 'На других устройствах сеансы завершатся.', 'set.factor_cancel': 'Отмена', 'set.factor_done': 'Двухфакторная защита включена.', 'set.factor_removed': 'Двухфакторная защита отключена.',
     'set.password': 'Смена пароля', 'set.new_password': 'Новый пароль', 'set.repeat_password': 'Повторите новый пароль', 'set.password_hint': 'Не короче 8 символов. Другие устройства будут отключены.', 'set.password_mismatch': 'Пароли не совпадают.',
     'set.password_changed': 'Пароль изменён. Другие устройства отключены.', 'set.sessions': 'Устройства', 'set.sessions_d': 'Где выполнен вход в ваш аккаунт.', 'set.this_device': 'Это устройство', 'set.revoke_others': 'Выйти на других устройствах',
     'set.revoke_confirm': 'Выйти на всех остальных устройствах?', 'set.revoke_text': 'Всем, кто использует ваш аккаунт на других устройствах, придётся войти заново.', 'set.revoked': 'На других устройствах выполнен выход.', 'set.now': 'Сейчас в сети', 'set.unknown_device': 'Неизвестное устройство',
@@ -328,6 +340,53 @@ function planTab(cx) {
   ];
 }
 
+function factorSection(cx) {
+  const enabled = S.user.twoFactor;
+  const host = h('div', { class: 'srow stack' });
+  const label = t(enabled ? 'set.factor_disable' : 'set.factor_enable');
+  function start() {
+    const password = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', 'aria-label': t('set.current_password') });
+    const code = h('input', { class: 'input', 'aria-label': t(enabled ? 'auth.factor' : 'set.factor_confirm'), autocomplete: 'one-time-code', maxlength: 32, autocapitalize: 'none', spellcheck: 'false' });
+    const error = h('div', { class: 'form-error', role: 'alert' });
+    const form = h('div', { class: 'stack' }, field(t('set.current_password'), password), enabled && field(t('auth.factor'), code));
+    const refresh = () => {
+      const panel = host.closest('.set-panel');
+      if (panel) { panel.scrollTop = 0; cx.refresh(); }
+    };
+    const cancel = button(t('set.factor_cancel'), { variant: 'ghost', onclick: refresh });
+    let settingUp = false;
+    const submit = button(label, { variant: 'primary', onclick: async () => {
+      if (submit.disabled) return;
+      setBusy(submit, true); error.textContent = '';
+      try {
+        if (!enabled && !settingUp) {
+          const r = await api.post('/api/me/2fa/setup', { password: password.value });
+          if (!form.isConnected) return;
+          password.value = ''; settingUp = true;
+          const output = (value, rows) => h('textarea', { class: 'textarea factor-output', 'aria-label': t(rows === 2 ? 'set.factor_key' : 'set.factor_codes'), rows, value, readonly: true,
+            inputmode: 'none', spellcheck: 'false', onclick: e => e.target.select() });
+          form.replaceChildren(field(t('set.factor_key'), output(r.secret, 2)),
+            field(t('set.factor_codes'), output(r.recoveryCodes.join('\n'), 8)), field(t('set.factor_confirm'), code));
+          code.inputMode = 'numeric'; submit.textContent = t('set.factor_save');
+          form.scrollIntoView({ block: 'nearest' });
+          return;
+        }
+        const r = await api.post('/api/me/2fa', { action: enabled ? 'disable' : 'enable', password: password.value, code: code.value.trim() });
+        if (S.user?.id === r.user.id) {
+          mergeUser(r.user); refresh();
+          toast(t(enabled ? 'set.factor_removed' : 'set.factor_done'), { type: 'success' });
+        }
+      } catch (e) { error.textContent = errorText(e); }
+      finally { setBusy(submit, false); }
+    } });
+    host.replaceChildren(form, note(t('set.factor_sessions')), error, h('div', { class: 'sactions' }, cancel, submit));
+    password.focus();
+  }
+  host.append(h('div', { class: 'srow-t' }, h('small', null, t(enabled ? 'set.factor_on' : 'set.factor_off'))),
+    h('div', { class: 'sactions' }, button(label, { onclick: start })));
+  return section(t('set.factor'), card(host));
+}
+
 function securityTab(cx) {
   const cur = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', 'aria-label': t('set.current_password') });
   const nxt = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', 'aria-label': t('set.new_password') });
@@ -374,8 +433,8 @@ function securityTab(cx) {
     pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok.click(); });
     m = openModal({ title: t('set.delete_title'), size: 'narrow', content: h('div', { class: 'stack' }, h('p', { style: { margin: '2px 0 0', color: 'var(--text-2)' } }, t('set.delete_text')), pw, e2), footer: [button(t('common.cancel'), { onclick: () => m.close() }), ok] });
   } });
-  void cx;
   return [
+    factorSection(cx),
     section(t('set.password'), card(h('div', { class: 'srow stack' }, field(t('set.current_password'), cur), field(t('set.new_password'), nxt, { hint: t('set.password_hint') }), field(t('set.repeat_password'), rep))), err, h('div', { class: 'sactions' }, go)),
     section(t('set.sessions'), h('p', { class: 'sdesc' }, t('set.sessions_d')), sessHost, h('div', { class: 'sactions' }, revoke)),
     section(t('set.danger'), card(row(t('set.danger'), t('set.danger_d'), del, { cls: 'danger-row' })))

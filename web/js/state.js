@@ -303,16 +303,18 @@ export async function boot() {
   try { applyPayload(await api.get('/api/session', { silent401: true })); }
   catch (e) { if (e.code !== 'network') throw e; }
   S.ready = true;
+  // A list fetched before sign-in or verification belongs to an anonymous or locked session.
+  if (!S.user?.emailVerified && window.__cairnEarly) delete window.__cairnEarly['/api/chats'];
   if (S.user) afterSignIn();
   watchFramerate();
   return S.user;
 }
-export async function signIn(username, password) {
-  applyPayload(await api.post('/api/auth/login', { username, password }));
+export async function signIn(username, password, factor, captcha) {
+  applyPayload(await api.post('/api/auth/login', { username, password, factor, captcha }));
   afterSignIn();
 }
-export async function signUp({ username, password, email, birth }) {
-  const r = await api.post('/api/auth/register', { username, password, email, birth, lang: getLang() });
+export async function signUp({ username, password, email, birth, captcha }) {
+  const r = await api.post('/api/auth/register', { username, password, email, birth, captcha, lang: getLang() });
   applyPayload(r);
   S.codeMail = r.codeMail || null;
   afterSignIn();

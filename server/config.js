@@ -52,6 +52,9 @@ function readJson(name) {
 }
 
 const dataDir = path.resolve(ROOT, str('DATA_DIR', './data'));
+const keyFile = k => str(k) ? path.resolve(ROOT, str(k)) : '';
+const captcha = str('CAPTCHA_MODE', 'auto');
+if (!['auto', 'always', 'off'].includes(captcha)) throw new Error('CAPTCHA_MODE must be auto, always or off');
 const publicUrlSet = Boolean(str('PUBLIC_URL'));
 const publicUrl = str('PUBLIC_URL', `http://localhost:${num('PORT', 8787)}`).replace(/\/+$/, '');
 // How many reverse proxies / tunnels stand in front of Cairn and may be believed about X-Forwarded-* (0 = none, 1 = one tunnel or proxy).
@@ -69,6 +72,9 @@ export const cfg = {
   proxyHops,
   tls: { cert: str('TLS_CERT'), key: str('TLS_KEY') },
   dataDir,
+  dataKeyFile: keyFile('DATA_KEY_FILE'),
+  backupKeyFile: keyFile('BACKUP_KEY_FILE'),
+  captcha,
   registration: str('REGISTRATION', 'open'),
   minAge: num('MIN_AGE', 13),
   sessionDays: num('SESSION_DAYS', 90),

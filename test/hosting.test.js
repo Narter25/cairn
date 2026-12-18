@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import fs from 'node:fs';
+import { openVault } from '../server/lib/vault.js';
 import os from 'node:os';
 import path from 'node:path';
 import { ROOT, freePort, Client, ask } from './helpers.js';
@@ -26,7 +27,7 @@ async function startApp(extra = {}) {
   const mock = await startMocks(mockPort);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cairn-host-'));
   const env = {
-    PATH: process.env.PATH, HOME: dir, CAIRN_ENV_FILE: '/nonexistent', DATA_DIR: dir, PORT: String(port), HOST: '127.0.0.1', PUBLIC_URL: `http://127.0.0.1:${port}`,
+    PATH: process.env.PATH, HOME: process.env.HOME, CAIRN_ENV_FILE: '/nonexistent', DATA_DIR: dir, CAPTCHA_MODE: 'off', PORT: String(port), HOST: '127.0.0.1', PUBLIC_URL: `http://127.0.0.1:${port}`,
     MAIL_TRANSPORT: 'file', MAIL_FROM: 'Cairn <no-reply@localhost>', REGISTRATION: 'open',
     CAIRN_TEST_PROVIDER_BASE: `http://127.0.0.1:${mockPort}`, CAIRN_TEST_FISH_BASE: `http://127.0.0.1:${mockPort}/fish`, ...SECRETS, ...extra
   };
@@ -49,7 +50,7 @@ async function startApp(extra = {}) {
 // the e-mail with the confirmation code lands in <data>/outbox as an .eml file
 const codeFor = (srv, to) => {
   const dirName = path.join(srv.dir, 'outbox');
-  const mails = fs.readdirSync(dirName).sort().map(f => fs.readFileSync(path.join(dirName, f), 'utf8')).filter(raw => raw.toLowerCase().includes(`to: ${to.toLowerCase()}`) || raw.toLowerCase().includes(`<${to.toLowerCase()}>`));
+  const mails = fs.readdirSync(dirName).sort().map(f => openVault(srv.dir).readSync(path.join(dirName, f)).toString('utf8')).filter(raw => raw.toLowerCase().includes(`to: ${to.toLowerCase()}`) || raw.toLowerCase().includes(`<${to.toLowerCase()}>`));
   const decoded = mails.map((raw) => {
     const i = raw.indexOf('text/plain');
     const part = /\r?\n\r?\n([\s\S]*?)\r?\n--/.exec(raw.slice(i))?.[1] || '';

@@ -1,7 +1,8 @@
 // Account routes: session payload, register / login / logout, password recovery, e-mail confirmation,
 // profile, settings, avatar, active sessions, account deletion.
 // Until the e-mail address is confirmed an account may only do what is marked `unverified: true` here (see handleApi in index.js).
-import fsp from 'node:fs/promises';
+import { captchaClient, issueCaptcha, checkCaptcha } from '../lib/captcha.js';
+import { vault } from '../lib/vault.js';
 import { cfg, brand, modelsConfig } from '../config.js';
 import * as auth from '../lib/auth.js';
 import * as limits from '../lib/limits.js';
@@ -38,7 +39,7 @@ export function appPayload(user) {
     windowHours: modelsConfig.windowHours,
     quota: user ? limits.allStatus(user.id) : null,
     features: {
-      tts: voice.ttsAvailable(), asr: voice.asrAvailable(), mail: mailConfigured(), registration: cfg.registration, minAge: cfg.minAge,
+      captcha: cfg.captcha, tts: voice.ttsAvailable(), asr: voice.asrAvailable(), mail: mailConfigured(), registration: cfg.registration, minAge: cfg.minAge,
       maxUploadMb: Math.round(cfg.maxUploadBytes / 1048576), push: true
     },
     vapidKey: user ? push.vapidPublicKey() : null
@@ -51,10 +52,20 @@ export function register(R) {
   R.get('/api/models', (req, res, c) => json(res, 200, { models: publicModels(c.user), billing: billing.publicState(c.user), quota: limits.allStatus(c.user.id) }));
 
   // ── sign up / in / out ──
+  R.post('/api/auth/captcha', async (req, res) => {
+    const ip = clientIp(req);
+    rateLimitOrThrow(`captcha:${ip}`, 40, 600_000);
+    rateLimitOrThrow(`captcha-burst:${ip}`, 10, 60000);
+    const { purpose, lang } = await readJson(req, 1024);
+    const client = captchaClient(req, res);
+    json(res, 200, issueCaptcha(client, purpose, lang));
+  }, { auth: 'none' });
   R.post('/api/auth/register', async (req, res) => {
     rateLimitOrThrow(`reg:${clientIp(req)}`, 8, 3600_000, 'Too many sign-ups from this address. Try again later.');
+    const body = await readJson(req, 20_000);
+    checkCaptcha(captchaClient(req), 'register', body.captcha);
     await ensureRoom();
-    const { user, codeMail } = await auth.register(await readJson(req, 20_000), req, res);
+    const { user, codeMail } = await auth.register(body, req, res);
     json(res, 201, { ...appPayload(user), codeMail });
   }, { auth: 'none' });
 
@@ -74,6 +85,7 @@ export function register(R) {
   R.post('/api/auth/forgot', async (req, res) => {
     rateLimitOrThrow(`forgot:${clientIp(req)}`, 8, 900_000, 'Too many requests. Try again in a few minutes.');
     const b = await readJson(req, 5_000);
+    checkCaptcha(captchaClient(req), 'forgot', b.captcha);
     const r = await auth.startReset(b.identifier);
     json(res, 200, { ok: true, mailReady: r.mailReady });
   }, { auth: 'none' });
@@ -91,6 +103,17 @@ export function register(R) {
     auth.confirmEmailCode(c.user, String((await readJson(req, 2_000)).code || ''));
     json(res, 200, { user: auth.publicUser(c.user) });
   }, { unverified: true });
+
+  R.post('/api/me/2fa/setup', async (req, res, c) => {
+    rateLimitOrThrow(`setup:${c.user.id}`, 6, 900_000);
+    const b = await readJson(req, 2048);
+    json(res, 200, await auth.setupFactor(c.user, c.session.hash, b.password));
+  });
+  R.post('/api/me/2fa', async (req, res, c) => {
+    rateLimitOrThrow(`factor:${c.user.id}`, 10, 900_000);
+    await auth.changeFactor(c.user, c.session.hash, await readJson(req, 2048));
+    json(res, 200, { user: auth.publicUser(c.user) });
+  });
 
   // ── profile ──
   R.patch('/api/me', async (req, res, c) => {
@@ -119,7 +142,7 @@ export function register(R) {
     const f = auth.avatarPath(c.user);
     if (!f) throw notFound('No avatar');
     let buf;
-    try { buf = await fsp.readFile(f); } catch { throw notFound('No avatar'); }
+    try { buf = await vault().read(f); } catch { throw notFound('No avatar'); }
     send(res, 200, buf, { 'Content-Type': mimeFor(f), 'Cache-Control': 'private, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'; sandbox" });
   });
 

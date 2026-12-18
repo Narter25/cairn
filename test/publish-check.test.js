@@ -62,12 +62,13 @@ describe('publish-check', () => {
   test('.env, key stores and user data are refused by name; data/.gitkeep is allowed', () => {
     const dir = tree({
       '.env': 'GROQ_API_KEY=short\n', 'release.jks': 'binary', 'android/app/build/outputs/app.apk': 'x', 'data/users.json': '{}', 'data/.gitkeep': '',
+      'export.cairn-keys': 'dummy', 'legacy.cairn-rollback-random/users.json': '{}',
       'local.properties': 'sdk.dir=/x', 'config/models.local.json': '{}'
     });
     const r = run(dir);
     assert.equal(r.code, 1);
     const reported = (f) => r.out.split('\n').some((l) => l.trim().startsWith(`${f} `));
-    for (const f of ['.env', 'release.jks', 'android/app/build/outputs/app.apk', 'data/users.json', 'local.properties', 'config/models.local.json']) assert.ok(reported(f), `${f} was not reported\n${r.out}`);
+    for (const f of ['.env', 'export.cairn-keys', 'legacy.cairn-rollback-random/users.json', 'release.jks', 'android/app/build/outputs/app.apk', 'data/users.json', 'local.properties', 'config/models.local.json']) assert.ok(reported(f), `${f} was not reported\n${r.out}`);
     assert.ok(!reported('data/.gitkeep'));
     assert.match(r.out, /чистой копии/, 'the hint about publishing from a clean copy is missing');
   });

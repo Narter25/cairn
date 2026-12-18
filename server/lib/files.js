@@ -5,7 +5,8 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { spawnSync, execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { pipeline } from 'node:stream/promises';
+import { vault } from './vault.js';
 import { cfg } from '../config.js';
 import { readZip } from './zip.js';
 import { decodeText, stripHtml } from './text.js';
@@ -15,7 +16,6 @@ import { ensureRoom, noteWrite } from './disk.js';
 import { isTextBuffer } from './project.js';
 import * as voice from './voice.js';
 
-const execFileP = promisify(execFile);
 const have = (cmd, args = ['-v']) => { const r = spawnSync(cmd, args, { stdio: 'ignore' }); return !r.error; };
 export const tools = { pdftotext: have('pdftotext'), pdftoppm: have('pdftoppm') };
 
@@ -204,26 +204,40 @@ function pdfFallback(buf) {
   return out.join('\n');
 }
 
-async function pdfExtract(file, buf) {
+// Pipe both directions so Poppler never receives or creates a cleartext file in DATA_DIR.
+function poppler(tool, args, buf) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(tool, args, { timeout: 45_000, maxBuffer: 80 * 1024 * 1024, encoding: 'buffer' },
+      (err, stdout) => err ? reject(err) : resolve(stdout));
+    child.stdin.on('error', reject);
+    child.stdin.end(buf);
+  });
+}
+async function pdfExtract(buf) {
   let text = '';
   let how = 'builtin';
   if (tools.pdftotext) {
     try {
-      const { stdout } = await execFileP('pdftotext', ['-layout', '-enc', 'UTF-8', file, '-'], { timeout: 45_000, maxBuffer: 80 * 1024 * 1024 });
-      text = stdout; how = 'pdftotext';
+      const stdout = await poppler('pdftotext', ['-layout', '-enc', 'UTF-8', '-', '-'], buf);
+      text = stdout.toString('utf8'); how = 'pdftotext';
     } catch { /* fall back */ }
   }
   if (!text.trim()) { try { text = pdfFallback(buf); } catch { text = ''; } }
   return { text: text.replace(/\f/g, '\n\n').replace(/[ \t]+\n/g, '\n').replace(/\n{4,}/g, '\n\n\n'), how };
 }
 
-async function pdfPages(uid, id, file, maxPages = 5) {
-  if (!tools.pdftoppm) return [];
-  const prefix = path.join(dirOf(uid), `${id}.pg`);
-  try {
-    await execFileP('pdftoppm', ['-r', '100', '-f', '1', '-l', String(maxPages), '-png', file, prefix], { timeout: 60_000 });
-  } catch { return []; }
-  const names = (await fsp.readdir(dirOf(uid))).filter(n => n.startsWith(`${id}.pg`) && n.endsWith('.png')).sort();
+async function pdfPages(uid, id, buf, maxPages = 5) {
+  const names = [];
+  if (!tools.pdftoppm) return names;
+  for (let n = 1; n <= maxPages; n++) {
+    const name = `${id}.pg-${n}.png`, file = path.join(dirOf(uid), name);
+    try {
+      const png = await poppler('pdftoppm', ['-r', '100', '-f', String(n), '-l', String(n), '-singlefile', '-png', '-'], buf);
+      if (!png.length) break;
+      await fsp.writeFile(file, vault().seal(file, png), { mode: 0o600 });
+      names.push(name);
+    } catch { break; }
+  }
   return names;
 }
 
@@ -270,22 +284,18 @@ export async function saveUpload(uid, req, { name, mime, transcribe = false, lan
   const file = binPath(uid, id);
   const hash = crypto.createHash('sha256');
   let size = 0;
-  const out = fs.createWriteStream(file, { mode: 0o600 });
+  async function* upload() {
+    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+      size += chunk.length;
+      if (size > cfg.maxUploadBytes) throw new HttpError(413, 'too_large', `File is larger than ${Math.round(cfg.maxUploadBytes / 1048576)} MB`);
+      hash.update(chunk);
+      yield chunk;
+    }
+  }
   try {
-    await new Promise((resolve, reject) => {
-      req.on('data', (c) => {
-        size += c.length;
-        if (size > cfg.maxUploadBytes) { reject(new HttpError(413, 'too_large', `File is larger than ${Math.round(cfg.maxUploadBytes / 1048576)} MB`)); return; }
-        hash.update(c);
-        if (!out.write(c)) { req.pause(); out.once('drain', () => req.resume()); }
-      });
-      req.on('end', () => out.end(resolve));
-      req.on('error', reject);
-      out.on('error', reject);
-    });
+    await pipeline(vault().encrypt(file, upload()), fs.createWriteStream(file, { mode: 0o600, flags: 'wx' }));
   } catch (e) {
-    out.destroy();
-    await fsp.rm(file, { force: true });
+    if (e.code !== 'EEXIST') await fsp.rm(file, { force: true });
     req.resume?.();
     throw e;
   }
@@ -298,14 +308,14 @@ export async function saveUpload(uid, req, { name, mime, transcribe = false, lan
   if (Number.isFinite(at) && at !== null) meta.at = Math.max(0, Math.round(at * 10) / 10);
   if (label) meta.label = String(label).slice(0, 120);
   try { await analyze(uid, meta, file, { transcribe, lang }); } catch (e) { meta.note = `Could not read this file (${e.message}).`; }
-  await fsp.writeFile(`${file}.json`, JSON.stringify(meta), { mode: 0o600 });
+  await fsp.writeFile(`${file}.json`, vault().seal(`${file}.json`, JSON.stringify(meta)), { mode: 0o600 });
   return meta;
 }
 
 async function analyze(uid, meta, file, { transcribe, lang }) {
   const id = meta.id;
   let text = '';
-  const buf = meta.kind === 'video' || (meta.kind === 'audio' && meta.size > 40e6) ? null : await fsp.readFile(file);
+  const buf = meta.kind === 'video' || (meta.kind === 'audio' && meta.size > 40e6) ? null : await vault().read(file);
   if (meta.kind === 'unknown' && buf) meta.kind = isTextBuffer(buf, meta.name) ? 'text' : 'binary';
   switch (meta.kind) {
     case 'image': { const d = imageSize(buf); if (d) { meta.w = d.w; meta.h = d.h; } if (/\.(heic|heif|tiff?|ico|avif)$/i.test(meta.name)) meta.note = 'This image format may not be understood by the model; JPEG or PNG works best.'; break; }
@@ -323,10 +333,10 @@ async function analyze(uid, meta, file, { transcribe, lang }) {
     }
     case 'document': {
       if (/\.pdf$/i.test(meta.name)) {
-        const r = await pdfExtract(file, buf);
+        const r = await pdfExtract(buf);
         text = r.text; meta.how = r.how;
         if (text.replace(/\s+/g, '').length < 200) {
-          const pages = await pdfPages(uid, id, file);
+          const pages = await pdfPages(uid, id, buf);
           if (pages.length) { meta.pages = pages; meta.note = 'Scanned PDF: the first pages are sent as images.'; }
           else if (!text.trim()) meta.note = 'No text could be extracted from this PDF (it may be scanned). Install poppler (pdftoppm) on the server to read scanned PDFs.';
         }
@@ -357,17 +367,17 @@ async function analyze(uid, meta, file, { transcribe, lang }) {
   }
   text = text.replace(/\u0000/g, '');
   if (text.length > MAX_TEXT) { text = text.slice(0, MAX_TEXT); meta.truncated = true; }
-  if (text) { meta.chars = text.length; await fsp.writeFile(`${file}.txt`, text, { mode: 0o600 }); }
+  if (text) { meta.chars = text.length; await fsp.writeFile(`${file}.txt`, vault().seal(`${file}.txt`, text), { mode: 0o600 }); }
 }
 
 // ───────────── access ─────────────
 export async function getMeta(uid, id) {
   if (!/^[A-Za-z0-9_-]{8,16}$/.test(String(id))) return null;
-  try { return JSON.parse(await fsp.readFile(`${binPath(uid, id)}.json`, 'utf8')); } catch { return null; }
+  try { return JSON.parse((await vault().read(`${binPath(uid, id)}.json`)).toString('utf8')); } catch { return null; }
 }
 export const filePath = (uid, id) => binPath(uid, id);
-export async function readText(uid, id) { try { return await fsp.readFile(`${binPath(uid, id)}.txt`, 'utf8'); } catch { return ''; } }
-export async function readBuffer(uid, id) { return fsp.readFile(binPath(uid, id)); }
+export async function readText(uid, id) { try { return (await vault().read(`${binPath(uid, id)}.txt`)).toString('utf8'); } catch { return ''; } }
+export async function readBuffer(uid, id) { return vault().read(binPath(uid, id)); }
 export async function pageImages(uid, meta) { return (meta.pages || []).map(n => path.join(dirOf(uid), n)); }
 
 export async function removeFile(uid, id) {

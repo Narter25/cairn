@@ -8,6 +8,12 @@ import { logo } from '../logo.js';
 
 register({
   en: {
+    'auth.captcha': 'Enter the six digits', 'auth.refresh': 'Get a new challenge', 'auth.listen': 'Listen to the digits',
+    'auth.stopAudio': 'Stop playback', 'auth.audioError': 'Could not play audio. Try again.', 'auth.newCaptcha': 'New challenge ready.',
+    'auth.factor': 'Authenticator or recovery code', 'err.factor_required': 'Enter a code to finish signing in.',
+    'err.bad_factor': 'Invalid or already used code. Try a new code.', 'err.setup_expired': 'Start setup again.',
+    'err.factor_enabled': 'Two-factor authentication is already on.',
+    'err.captcha_required': 'Enter the digits from the image or audio.', 'err.captcha_invalid': 'Incorrect digits. Try the new challenge.',
     'auth.by': 'by {company}', 'auth.signin_title': 'Welcome back', 'auth.signup_title': 'Create your account',
     'auth.signup_sub': 'Your chats and projects are stored on this server.', 'auth.forgot_title': 'Reset your password',
     'auth.forgot_text': 'Enter your username or e-mail. If the account exists, we’ll e-mail you a 6-digit code.',
@@ -31,6 +37,12 @@ register({
     'auth.change_hint': 'Enter your password to confirm the change. The code will go to the new address.', 'auth.change_btn': 'Send code'
   },
   ru: {
+    'auth.captcha': 'Введите шесть цифр', 'auth.refresh': 'Обновить задание', 'auth.listen': 'Прослушать цифры',
+    'auth.stopAudio': 'Остановить запись', 'auth.audioError': 'Не удалось воспроизвести запись. Повторите попытку.', 'auth.newCaptcha': 'Новое задание готово.',
+    'auth.factor': 'Код из приложения или резервный код', 'err.factor_required': 'Введите код для завершения входа.',
+    'err.bad_factor': 'Код неверен или уже использован. Попробуйте новый код.', 'err.setup_expired': 'Начните настройку заново.',
+    'err.factor_enabled': 'Двухфакторная аутентификация уже включена.',
+    'err.captcha_required': 'Введите цифры с картинки или из записи.', 'err.captcha_invalid': 'Цифры не совпали. Попробуйте новое задание.',
     'auth.by': 'от {company}', 'auth.signin_title': 'С возвращением', 'auth.signup_title': 'Создайте аккаунт',
     'auth.signup_sub': 'Ваши чаты и проекты хранятся на этом сервере.', 'auth.forgot_title': 'Сброс пароля',
     'auth.forgot_text': 'Введите имя пользователя или e-mail. Если аккаунт существует, мы отправим на почту 6-значный код.',
@@ -123,12 +135,67 @@ function submitBtn(label) {
   return { el, busy: (b) => { el.disabled = b; el.classList.toggle('is-busy', b); } };
 }
 
+function captchaField(purpose) {
+  const img = h('img', { width: 230, height: 64, alt: t('auth.captcha'), hidden: true });
+  const reply = makeField({}, { name: 'captcha', label: t('auth.captcha'), autocomplete: 'off', inputmode: 'numeric', maxlength: 6 });
+  const refresh = iconButton('refresh', { title: t('auth.refresh'), onclick: () => load() });
+  const status = h('span', { class: 'sr-only', role: 'status' });
+  const player = h('audio', { preload: 'none' });
+  const listen = h('button', { type: 'button', class: 'captcha-listen link-btn', disabled: true });
+  function paint() {
+    listen.replaceChildren(icon(player.paused ? 'volume' : 'stop', { size: 18 }),
+      t(player.paused ? 'auth.listen' : 'auth.stopAudio'));
+  }
+  paint();
+  player.onplay = player.onpause = paint;
+  listen.onclick = async () => {
+    if (!player.paused) { player.pause(); return; }
+    player.currentTime = 0;
+    try { await player.play(); }
+    catch (e) { if (e.name !== 'AbortError') reply.error(t('auth.audioError')); }
+  };
+  const el = h('div', { class: 'field captcha', hidden: true },
+    h('div', { class: 'captcha-image' }, img, refresh), listen, player, status, reply.el);
+  let id, url;
+  function release() {
+    player.pause();
+    player.removeAttribute('src');
+    if (url) URL.revokeObjectURL(url);
+    url = null;
+  }
+  el.addEventListener('dispose', release);
+  async function load() {
+    if (refresh.disabled) return;
+    release();
+    el.hidden = false; refresh.disabled = listen.disabled = true;
+    id = null; img.hidden = true; reply.input.value = ''; reply.error(''); status.textContent = '';
+    try {
+      const r = await api.post('/api/auth/captcha', { purpose, lang: getLang() });
+      if (!el.isConnected) return;
+      id = r.id; img.src = r.image; img.hidden = false;
+      const bytes = Uint8Array.from(atob(r.audio), ch => ch.charCodeAt(0));
+      url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+      player.src = url;
+      listen.disabled = false;
+      status.textContent = t('auth.newCaptcha');
+    } catch (e) { reply.error(errorText(e)); }
+    finally { refresh.disabled = false; }
+  }
+  if (S.features.captcha === 'always' || (purpose !== 'login' && S.features.captcha !== 'off')) load();
+  return {
+    el, value: () => el.hidden ? undefined : { id, answer: reply.value.trim() },
+    retry(e) { if (!el.hidden || e.code === 'captcha_required' || e.code === 'captcha_invalid') load(); }
+  };
+}
+
 export function mountAuth(root) {
   const values = { identifier: '', username: '', password: '', email: '', birth: '', code: '', newpw: '', newpw2: '' };
   let screen = 'signin';
   let ctx = null;                                    // { identifier } between "forgot" and "reset"
   const open = () => S.features.registration !== false;
+  const dispose = () => body.querySelector('.captcha')?.dispatchEvent(new Event('dispose'));
   const show = (name) => {
+    dispose();
     screen = name;
     const v = SCREENS[name]();
     body.replaceChildren(v.el);
@@ -141,6 +208,9 @@ export function mountAuth(root) {
     signin() {
       const id = makeField(values, { name: 'identifier', label: t('auth.username_or_email'), autocomplete: 'username' });
       const pw = makeField(values, { name: 'password', label: t('auth.password'), type: 'password', autocomplete: 'current-password' });
+      const challenge = captchaField('login');
+      const factor = makeField({}, { name: 'factor', label: t('auth.factor'), autocomplete: 'one-time-code', maxlength: 32 });
+      factor.el.hidden = true;
       const err = formError(); const sub = submitBtn(t('auth.signin'));
       const form = h('form', {
         class: 'stack', novalidate: true,
@@ -150,11 +220,17 @@ export function mountAuth(root) {
           if (!ident) { id.error(t('auth.required')); id.input.focus(); return; }
           if (!pw.value) { pw.error(t('auth.required')); pw.input.focus(); return; }
           sub.busy(true);
-          try { await signIn(ident, pw.value); values.password = ''; }
-          catch (x) { err.textContent = errorText(x); }
+          try { await signIn(ident, pw.value, factor.value, challenge.value()); values.password = ''; }
+          catch (x) {
+            challenge.retry(x);
+            if (x.code === 'factor_required' || x.code === 'bad_factor') {
+              factor.el.hidden = false; factor.input.value = ''; factor.input.focus();
+            }
+            err.textContent = errorText(x);
+          }
           finally { sub.busy(false); }
         }
-      }, id.el, pw.el, h('div', { class: 'auth-forgot' }, link(t('auth.forgot'), 'forgot')), err, sub.el);
+      }, id.el, pw.el, factor.el, challenge.el, h('div', { class: 'auth-forgot' }, link(t('auth.forgot'), 'forgot')), err, sub.el);
       return {
         el: h('div', { class: 'auth-body' }, h('h1', null, t('auth.signin_title')), form,
           open() ? switchRow(t('auth.no_account'), t('auth.signup'), 'signup') : h('p', { class: 'auth-switch muted' }, t('auth.closed'))),
@@ -163,6 +239,7 @@ export function mountAuth(root) {
     },
 
     signup() {
+      const challenge = captchaField('register');
       const minAge = S.features.minAge || 13;
       const un = makeField(values, { name: 'username', label: t('auth.username'), autocomplete: 'username', hint: t('auth.username_hint'), maxlength: 24 });
       const pw = makeField(values, { name: 'password', label: t('auth.password'), type: 'password', autocomplete: 'new-password' });
@@ -185,13 +262,14 @@ export function mountAuth(root) {
           if (!first && ageOf(bd.value) < minAge) { bd.error(t('auth.age', { n: minAge })); first = bd; }
           if (first) { first.input.focus(); return; }
           sub.busy(true);
-          try { await signUp({ username: un.value.trim(), password: pw.value, email: em.value.trim(), birth: bd.value }); values.password = ''; }
+          try { await signUp({ username: un.value.trim(), password: pw.value, email: em.value.trim(), birth: bd.value, captcha: challenge.value() }); values.password = ''; }
           catch (x) {
+            challenge.retry(x);
             const field = { bad_username: un, username_taken: un, weak_password: pw, bad_email: em, email_taken: em, bad_birth: bd, too_young: bd }[x.code];
             if (field) { field.error(errorText(x)); field.input.focus(); } else err.textContent = errorText(x);
           } finally { sub.busy(false); }
         }
-      }, un.el, pw.el, em.el, bd.el, err, sub.el);
+      }, un.el, pw.el, em.el, bd.el, challenge.el, err, sub.el);
       return {
         el: h('div', { class: 'auth-body' }, h('h1', null, t('auth.signup_title')), h('p', { class: 'auth-sub' }, t('auth.signup_sub')), form,
           switchRow(t('auth.have_account'), t('auth.signin'), 'signin')),
@@ -200,6 +278,7 @@ export function mountAuth(root) {
     },
 
     forgot() {
+      const challenge = captchaField('forgot');
       const id = makeField(values, { name: 'identifier', label: t('auth.username_or_email'), autocomplete: 'username' });
       const err = formError(); const note = h('div', { class: 'auth-note', hidden: true }); const sub = submitBtn(t('auth.send_code'));
       const form = h('form', {
@@ -210,13 +289,13 @@ export function mountAuth(root) {
           if (!ident) { id.error(t('auth.required')); id.input.focus(); return; }
           sub.busy(true);
           try {
-            const r = await api.post('/api/auth/forgot', { identifier: ident });
+            const r = await api.post('/api/auth/forgot', { identifier: ident, captcha: challenge.value() });
             if (r?.mailReady === false) { note.textContent = t('auth.mail_off'); note.hidden = false; }
             else { ctx = { identifier: ident }; show('reset'); }
-          } catch (x) { err.textContent = errorText(x); }
+          } catch (x) { challenge.retry(x); err.textContent = errorText(x); }
           finally { sub.busy(false); }
         }
-      }, id.el, note, err, sub.el);
+      }, id.el, challenge.el, note, err, sub.el);
       return {
         el: h('div', { class: 'auth-body' }, h('h1', null, t('auth.forgot_title')), h('p', { class: 'auth-sub' }, t('auth.forgot_text')), form,
           switchRow('', t('auth.back_signin'), 'signin')),
@@ -278,7 +357,7 @@ export function mountAuth(root) {
   paintBrand();
   show('signin');
   const offLang = onLang(() => { langSw.set(getLang()); paintBrand(); show(screen); });
-  return { destroy() { offLang(); page.remove(); } };
+  return { destroy() { dispose(); offLang(); page.remove(); } };
 }
 
 /**

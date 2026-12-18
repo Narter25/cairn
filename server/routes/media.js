@@ -87,7 +87,7 @@ export function register(R) {
     if (!meta) throw notFound('File not found');
     const inline = c.query.get('download') !== '1' && INLINE_OK.test(meta.mime) && !(meta.mime === 'image/svg+xml' && c.query.get('as') !== 'img');
     await sendFileRanged(req, res, files.filePath(c.user.id, meta.id), {
-      type: INLINE_OK.test(meta.mime) ? meta.mime : 'application/octet-stream', filename: meta.name, inline,
+      size: meta.size, type: INLINE_OK.test(meta.mime) ? meta.mime : 'application/octet-stream', filename: meta.name, inline,
       headers: meta.mime === 'application/pdf' ? {} : { 'Content-Security-Policy': "default-src 'none'; sandbox" }
     });
   });

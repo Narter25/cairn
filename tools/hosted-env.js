@@ -54,7 +54,7 @@ const SET = {
   MAX_UPLOAD_MB: num('max-upload-mb', '5'),
   TERMUX_NOTIFY: '0'
 };
-const DROP = new Set(['HOST', 'PORT', 'IP', 'DATA_DIR', 'TLS_CERT', 'TLS_KEY']);
+const DROP = new Set(['HOST', 'PORT', 'IP', 'DATA_DIR', 'DATA_KEY_FILE', 'BACKUP_KEY_FILE', 'TLS_CERT', 'TLS_KEY']);
 
 const out = path.resolve(opt('out') || path.join(path.dirname(path.resolve(source)), '.env.hosted'));
 if (out === path.resolve(source)) fail('Результат нельзя записывать поверх исходного файла: укажите другой --out.');

@@ -1,5 +1,6 @@
 // Voice: speech synthesis with Fish Audio (cached on disk), speech recognition (Groq Whisper and/or
 // Fish Audio ASR), and the two voices Cairn speaks with (one male, one female: config/voices.json).
+import { vault } from './vault.js';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -58,7 +59,7 @@ export async function synthesize({ text, voiceId = null, speed = 1 }) {
   const sp = Math.min(1.6, Math.max(0.6, Number(speed) || 1));
   const key = crypto.createHash('sha256').update(`${cfg.fish.ttsModel}|${chosen.id}|${sp}|${clean}`).digest('hex').slice(0, 40);
   const file = path.join(cacheDir(), `${key}.mp3`);
-  try { const buf = await fsp.readFile(file); fsp.utimes(file, new Date(), new Date()).catch(() => {}); return { buffer: buf, mime: 'audio/mpeg', cached: true }; } catch { /* miss */ }
+  try { const buf = await vault().read(file); fsp.utimes(file, new Date(), new Date()).catch(() => {}); return { buffer: buf, mime: 'audio/mpeg', cached: true }; } catch { /* miss */ }
 
   const call = (body) => fetch(`${fishBase()}/v1/tts`, {
     method: 'POST',
@@ -84,7 +85,7 @@ export async function synthesize({ text, voiceId = null, speed = 1 }) {
   const buffer = Buffer.from(await res.arrayBuffer());
   if (buffer.length < 200) throw new HttpError(502, 'tts_failed', 'Fish Audio returned an empty clip');
   await fsp.mkdir(cacheDir(), { recursive: true, mode: 0o700 });
-  fsp.writeFile(file, buffer, { mode: 0o600 }).then(trimCache).catch(() => {});
+  fsp.writeFile(file, vault().seal(file, buffer), { mode: 0o600 }).then(trimCache).catch(() => {});
   return { buffer, mime: 'audio/mpeg', cached: false };
 }
 

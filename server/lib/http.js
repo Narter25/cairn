@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { vault } from './vault.js';
+import { pipeline } from 'node:stream/promises';
 import { cfg, redact } from '../config.js';
 
 export class HttpError extends Error {
@@ -233,9 +235,8 @@ export async function serveStatic(req, res, root, rel, { immutable = false } = {
 }
 
 /** Stream a file with Range support (audio/video playback needs it). */
-export async function sendFileRanged(req, res, file, { type, filename, inline = true, headers = {} } = {}) {
-  let st;
-  try { st = await fsp.stat(file); } catch { throw notFound(); }
+export async function sendFileRanged(req, res, file, { type, filename, size, inline = true, headers = {} } = {}) {
+  try { await fsp.access(file); } catch { throw notFound(); }
   const range = req.headers.range;
   const base = {
     'Content-Type': type || mimeFor(file),
@@ -247,15 +248,15 @@ export async function sendFileRanged(req, res, file, { type, filename, inline = 
   if (range) {
     const m = /bytes=(\d*)-(\d*)/.exec(range);
     if (m) {
-      let start = m[1] === '' ? Math.max(0, st.size - Number(m[2])) : Number(m[1]);
-      let end = m[1] !== '' && m[2] !== '' ? Number(m[2]) : st.size - 1;
-      if (start >= st.size || end >= st.size || start > end) { res.writeHead(416, { ...BASE_HEADERS, 'Content-Range': `bytes */${st.size}` }); return res.end(); }
-      res.writeHead(206, { ...BASE_HEADERS, ...base, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
+      let start = m[1] === '' ? Math.max(0, size - Number(m[2])) : Number(m[1]);
+      let end = m[1] !== '' && m[2] !== '' ? Number(m[2]) : size - 1;
+      if (start >= size || end >= size || start > end) { res.writeHead(416, { ...BASE_HEADERS, 'Content-Range': `bytes */${size}` }); return res.end(); }
+      res.writeHead(206, { ...BASE_HEADERS, ...base, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
       if (req.method === 'HEAD') return res.end();
-      return fs.createReadStream(file, { start, end }).pipe(res);
+      return pipeline(vault().stream(file, { start, end, size }), res);
     }
   }
-  res.writeHead(200, { ...BASE_HEADERS, ...base, 'Content-Length': st.size });
+  res.writeHead(200, { ...BASE_HEADERS, ...base, 'Content-Length': size });
   if (req.method === 'HEAD') return res.end();
-  fs.createReadStream(file).pipe(res);
+  return pipeline(vault().stream(file, { size }), res);
 }

@@ -69,6 +69,7 @@ function listFiles() {
 // ───────────── правила ─────────────
 // 1) Файлы, которых здесь быть не должно, по имени.
 const NAME_RULES = [
+  [/(^|\/)\.cairn-v1$/, () => true, 'папка с зашифрованными данными Cairn'],
   [/(^|\/)\.env(\.[^/]*)?$/, (p) => !/(^|\/)\.env\.example$/.test(p), 'файл с настройками и ключами (.env)'],
   [/\.(jks|keystore|p12|pfx|pem|key|ppk)$/i, () => true, 'файл с ключами или сертификатом'],
   [/(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/, () => true, 'ключ SSH'],
@@ -76,8 +77,9 @@ const NAME_RULES = [
   [/(^|\/)config\/[^/]*\.local\.json$/, () => true, 'локальный файл настроек (*.local.json)'],
   [/(^|\/)(\.npmrc|\.netrc|\.git-credentials|credentials\.json|secrets?\.(json|ya?ml|env|txt))$/i, () => true, 'файл с учётными данными'],
   [/^data(-[A-Za-z0-9_]+)?\/(?!\.gitkeep$)/, () => true, 'содержимое папки с данными пользователей (data/)'],
+  [/\.cairn-(rollback|staging)-[^/]+\//, () => true, 'рабочие данные при миграции'],
   [/^certs\//, () => true, 'содержимое папки certs/'],
-  [/\.(log|tar\.gz|tgz)$/i, () => true, 'журнал или архив'],
+  [/\.(log|tar\.gz|tgz|cairn-keys|cairn-migrating|cairn-backup(?:\..+\.tmp)?)$/i, () => true, 'журнал или архив'],
   [/(^|\/)\.gradle\//, () => true, 'кэш Gradle'],
   [/^android\/(app\/)?build\//, () => true, 'результаты сборки Android'], // только в корне проекта: в самом APK лежит служебный META-INF/com/android/build/…
   [/\.(apk|aab)$/i, () => true, 'готовый APK/AAB (его место — в релизах GitHub, не в репозитории)']

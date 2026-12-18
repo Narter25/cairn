@@ -8,6 +8,13 @@ data-demo/
 certs/
 config/*.local.json
 *.tar.gz
+*.cairn-backup
+*.cairn-keys
+*.cairn-migrating
+*.cairn-rollback-*/
+*.cairn-staging-*/
+*.cairn-backup.*.tmp
+data-secure/
 *.log
 node_modules/
 .DS_Store

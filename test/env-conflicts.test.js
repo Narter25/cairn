@@ -18,7 +18,7 @@ function child(argv, fileText, env, { input } = {}) {
   try {
     const r = spawnSync(process.execPath, argv, {
       cwd: ROOT, encoding: 'utf8', timeout: 60_000, input,
-      env: { PATH: process.env.PATH, HOME: dir, CAIRN_ENV_FILE: file, DATA_DIR: dir, ...env }
+      env: { PATH: process.env.PATH, HOME: dir, CAIRN_ENV_FILE: file, DATA_DIR: path.join(dir, 'data'), ...env }
     });
     return { ...r, out: strip(`${r.stdout}${r.stderr}`) };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -113,7 +113,7 @@ describe('the start-up banner', () => {
     fs.writeFileSync(file, fileText, { mode: 0o600 });
     const port = await freePort();
     const proc = spawn(process.execPath, [path.join(ROOT, 'server/index.js')], {
-      env: { PATH: process.env.PATH, HOME: dir, CAIRN_ENV_FILE: file, DATA_DIR: dir, PORT: String(port), HOST: '127.0.0.1', PUBLIC_URL: `http://127.0.0.1:${port}`, ...env },
+      env: { PATH: process.env.PATH, HOME: dir, CAIRN_ENV_FILE: file, DATA_DIR: path.join(dir, 'data'), PORT: String(port), HOST: '127.0.0.1', PUBLIC_URL: `http://127.0.0.1:${port}`, ...env },
       stdio: ['ignore', 'pipe', 'pipe']
     });
     let out = '';

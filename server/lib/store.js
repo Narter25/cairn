@@ -1,16 +1,16 @@
 // Tiny persistence layer: JSON documents with atomic, debounced writes. No native modules,
 // so it runs anywhere Node runs (including Termux). Suitable for personal / small-team use.
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { vault } from './vault.js';
 
 const open = new Set();
 
 async function atomicWrite(file, content) {
   await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
-  await fsp.writeFile(tmp, content, { mode: 0o600 });
+  await fsp.writeFile(tmp, vault().seal(file, content), { mode: 0o600, flag: 'wx' });
   await fsp.rename(tmp, file);
 }
 
@@ -28,28 +28,29 @@ export class Doc {
     this._timer = setTimeout(() => { this._timer = null; this.flush(); }, delay);
     this._timer.unref?.();
   }
-  flush() {
+  flush({ strict = false } = {}) {
     if (this._timer) { clearTimeout(this._timer); this._timer = null; }
     if (!this._dirty) return this._chain;
     this._dirty = false;
     const json = JSON.stringify(this.data);
-    this._chain = this._chain
-      .then(() => atomicWrite(this.file, json))
-      .catch(err => console.error(`[store] write failed for ${this.file}: ${err.message}`));
-    return this._chain;
+    const write = this._chain.then(() => atomicWrite(this.file, json));
+    this._chain = write.catch(err => {
+      this._dirty = true;
+      console.error(`[store] write failed for ${this.file}: ${err.message}`);
+    });
+    return strict ? write : this._chain;
   }
   close() { const p = this.flush(); open.delete(this); return p; }
 }
 
 export function openDoc(file, init = {}) {
+  const db = vault();
   let data;
   try {
-    data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    data = JSON.parse(db.readSync(file).toString('utf8'));
   } catch (e) {
-    if (e.code !== 'ENOENT') {
-      try { fs.copyFileSync(file, `${file}.corrupt-${Date.now()}`); } catch { /* ignore */ }
-      console.error(`[store] ${file} unreadable (${e.message}); starting fresh and keeping a .corrupt copy`);
-    }
+    // Never initialise over unauthenticated or damaged data.
+    if (e.code !== 'ENOENT') throw e;
     data = structuredClone(init);
   }
   const doc = new Doc(file, data);
@@ -58,7 +59,7 @@ export function openDoc(file, init = {}) {
 }
 
 export function readJsonSafe(file, fallback = null) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+  try { return JSON.parse(vault().readSync(file).toString('utf8')); } catch (e) { if (e.code === 'ENOENT') return fallback; throw e; }
 }
 
 export async function writeJson(file, data) { await atomicWrite(file, JSON.stringify(data)); }

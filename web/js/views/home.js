@@ -1,11 +1,16 @@
 // Home: a small animated logo, a greeting and the composer. No prompt suggestions on purpose.
 import { h, store } from '../ui.js';
-import { t, onLang } from '../i18n.js';
+import { register, t, onLang } from '../i18n.js';
 import { S, on } from '../state.js';
 import { logo } from '../logo.js';
 import { dayPart, pickGreeting, tidyGreeting } from '../greeting.js';
 import { createComposer } from './composer.js';
 import { startNewChat } from './chat.js';
+
+register({
+  en: { 'home.privacy': 'External AI providers receive chat content. Keep passwords, keys and confidential data out of messages and files.' },
+  ru: { 'home.privacy': 'Внешние ИИ-сервисы получают содержимое чата. Не отправляйте пароли, ключи и конфиденциальные данные в сообщениях и файлах.' }
+});
 
 const GREET_KEY = 'cairn.greet';        // id of the greeting shown the last time, so the next showing is a different one
 
@@ -17,6 +22,7 @@ function niceName(name = '') {
 }
 
 export function mountHome(slot) {
+  const privacy = h('p', { class: 'home-privacy' }, t('home.privacy'));
   const greet = h('h1', { class: 'home-greet' });
   // The variant is chosen once per showing and kept until the part of the day changes (the 30 s tick must not make the text flicker).
   // A language switch or a changed name only paints the same variant again. The line for a first visit needs the chat list, so
@@ -24,6 +30,7 @@ export function mountHome(slot) {
   let shown = null;
   let waiting = !S.chatsLoaded;
   const paint = () => {
+    privacy.textContent = t('home.privacy');
     if (waiting) return;
     const now = new Date();
     if (!shown || shown.part !== dayPart(now)) {
@@ -45,7 +52,7 @@ export function mountHome(slot) {
   });
   const root = h('section', { class: 'home' },
     h('div', { class: 'home-hero' }, logo({ size: 51, animated: true }), greet),
-    h('div', { class: 'home-composer' }, composer.el));
+    h('div', { class: 'home-composer' }, composer.el, privacy));
   slot.replaceChildren(root);
   paint();
   const offs = [

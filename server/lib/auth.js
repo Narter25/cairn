@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { consumeFactor, enrollment } from './factors.js';
+import { captchaClient, checkCaptcha } from './captcha.js';
+import { vault } from './vault.js';
 import { cfg } from '../config.js';
 import { openDoc, rid, sha256 } from './store.js';
 import { bad, HttpError, parseCookies, setCookie, clientIp } from './http.js';
@@ -23,8 +26,13 @@ try { if (fs.statSync(cfg.dataDir).mode & 0o077) fs.chmodSync(cfg.dataDir, 0o700
 let secret;
 {
   const f = path.join(cfg.dataDir, 'secret.key');
-  try { secret = fs.readFileSync(f, 'utf8').trim(); } catch { /* create */ }
-  if (!secret) { secret = crypto.randomBytes(32).toString('hex'); fs.writeFileSync(f, secret, { mode: 0o600 }); }
+  try { secret = vault().readSync(f).toString('utf8').trim(); }
+  catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+    if (Object.keys(usersDoc.data.users).length) throw new Error('Cairn: missing secret.key in an existing account store. Restore the original file.');
+    secret = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(f, vault().seal(f, secret), { mode: 0o600, flag: 'wx' });
+  }
 }
 export const serverSecret = secret;
 
@@ -134,7 +142,7 @@ function recordFail(keys) {
 export function publicUser(u) {
   return {
     id: u.id, username: u.username, email: u.email, emailVerified: !!u.emailVerified, pendingEmail: u.pendingEmail || null,
-    birth: u.birth, role: u.role, createdAt: u.createdAt, hasAvatar: !!u.avatar, avatarV: u.avatarV || 0,
+    twoFactor: !!u.factor, birth: u.birth, role: u.role, createdAt: u.createdAt, hasAvatar: !!u.avatar, avatarV: u.avatarV || 0,
     settings: { ...DEFAULT_SETTINGS, ...(u.settings || {}) }
   };
 }
@@ -266,13 +274,75 @@ export async function register({ username, password, email, birth, lang }, req, 
   return { user, codeMail: sent.ok ? 'sent' : sent.reason };      // the account exists either way; it stays locked until the address is confirmed
 }
 
-export async function login({ username, password }, req, res) {
+// A setup belongs to one verified session. The secret and recovery codes are shown only at setup.
+const setups = new Map(), changing = new Set();
+setInterval(() => {
+  for (const [hash, entry] of setups) if (entry.expires <= Date.now()) setups.delete(hash);
+}, 60000).unref();
+const badFactor = () => new HttpError(403, 'bad_factor', 'Incorrect, expired or already used code');
+async function requireCurrentPassword(user, password, hash) {
+  const stored = user.pass;
+  if (!await verifyPassword(String(password || ''), stored) || user.pass !== stored || sessionsDoc.data.s[hash]?.uid !== user.id)
+    throw new HttpError(403, 'bad_credentials', 'Current password is wrong');
+}
+export async function setupFactor(user, hash, password) {
+  await requireCurrentPassword(user, password, hash);
+  if (changing.has(user.id) || user.factor) throw bad('factor_enabled', 'Two-factor authentication is already enabled');
+  const { factor, publicSetup } = enrollment();
+  setups.set(hash, { factor, pass: user.pass, expires: Date.now() + 600000, tries: 0 });
+  return publicSetup;
+}
+export async function changeFactor(user, hash, { action, password, code }) {
+  if (changing.has(user.id)) throw badFactor();
+  const previous = user.factor;
+  if (action === 'enable') {
+    const setup = setups.get(hash);
+    if (previous || sessionsDoc.data.s[hash]?.uid !== user.id || !setup || setup.expires <= Date.now() || setup.pass !== user.pass || ++setup.tries > 5)
+      throw bad('setup_expired', 'Start setup again');
+    if (!consumeFactor(setup.factor, code, false)) throw badFactor();
+    setups.delete(hash);
+    user.factor = setup.factor;
+  } else if (action === 'disable') {
+    await requireCurrentPassword(user, password, hash);
+    if (changing.has(user.id) || !previous || previous !== user.factor || !consumeFactor(previous, code)) throw badFactor();
+    delete user.factor;
+  } else throw bad('bad_action', 'Invalid action');
+  changing.add(user.id);
+  destroyUserSessions(user.id, hash);
+  usersDoc.save();
+  try {
+    await Promise.all([sessionsDoc.flush({ strict: true }), usersDoc.flush({ strict: true })]);
+  } catch (e) {
+    user.factor = previous;
+    usersDoc.save();
+    throw e;
+  } finally { changing.delete(user.id); }
+}
+
+export async function login({ username, password, factor, captcha }, req, res) {
   const ip = clientIp(req);
-  const keys = throttleKeys(ip, username || '');
+  const name = typeof username === 'string' ? username.trim() : '';
+  const user = findByIdentifier(name);
+  const keys = throttleKeys(ip, user ? user.id : name);
   checkThrottle(keys);
-  const user = typeof username === 'string' ? findByIdentifier(username.trim()) : null;
-  const ok = await verifyPassword(String(password || ''), user ? user.pass : DUMMY);
-  if (!user || !ok) { recordFail(keys); throw new HttpError(401, 'bad_credentials', 'Wrong username or password'); }
+  checkCaptcha(captchaClient(req), 'login', captcha, keys.some(k => {
+    const f = fails.get(k);
+    return f && f.n >= 3 && Date.now() - f.last < 3600000;
+  }));
+  const stored = user ? user.pass : DUMMY;
+  const ok = await verifyPassword(String(password || ''), stored);
+  if (!user || !ok || stored !== user.pass || getUser(user.id) !== user) {
+    recordFail(keys); throw new HttpError(401, 'bad_credentials', 'Wrong username or password');
+  }
+  if (changing.has(user.id)) throw badFactor();
+  const active = user.factor;
+  if (active) {
+    if (!factor) throw new HttpError(403, 'factor_required', 'Enter an authenticator or recovery code');
+    if (!consumeFactor(user.factor, factor)) { recordFail(keys); throw badFactor(); }
+    usersDoc.save();
+    await usersDoc.flush({ strict: true });
+    if (changing.has(user.id) || user.factor !== active || stored !== user.pass || getUser(user.id) !== user) throw badFactor();
+  }
   for (const k of keys) fails.delete(k);
   user.lastLoginAt = Date.now();
   const known = rememberDevice(user, req, res);
@@ -300,7 +370,7 @@ export async function finishReset({ identifier, code, password }) {
   user.emailVerified = true; // the code proved control of the mailbox
   usersDoc.save();
   destroyUserSessions(user.id);
-  for (const k of throttleKeys('', user.username)) fails.delete(k);
+  for (const k of throttleKeys('', user.id)) fails.delete(k);
   mailTo(user, 'password');
 }
 
@@ -386,7 +456,8 @@ export async function setAvatar(user, buf) {
   await fsp.mkdir(avatarDir(), { recursive: true, mode: 0o700 });
   if (user.avatar) await fsp.rm(path.join(avatarDir(), user.avatar), { force: true });
   user.avatar = `${user.id}.${ext}`; user.avatarV = (user.avatarV || 0) + 1;
-  await fsp.writeFile(path.join(avatarDir(), user.avatar), buf, { mode: 0o600 });
+  const file = path.join(avatarDir(), user.avatar);
+  await fsp.writeFile(file, vault().seal(file, buf), { mode: 0o600 });
   usersDoc.save();
 }
 export async function removeAvatar(user) {
@@ -406,6 +477,17 @@ export async function deleteUser(user, password) {
 
 // CLI helpers
 export async function adminSetPassword(user, pw) { validPassword(pw, user.username); user.pass = await hashPassword(pw); usersDoc.save(); destroyUserSessions(user.id); }
+// Offline CLI only. Persist revocation before relaxing the login requirement.
+export async function adminResetFactor(user) {
+  destroyUserSessions(user.id);
+  for (const kind of ['reset', 'emailchg', 'verify']) dropCode(`${kind}:${user.id}`);
+  await Promise.all([sessionsDoc.flush({ strict: true }), challengeDoc.flush({ strict: true })]);
+  user.pendingEmail = null;
+  delete user.factor;
+  user.factorResetAt = Date.now();
+  usersDoc.save();
+  await usersDoc.flush({ strict: true });
+}
 export function adminSetRole(user, role) { user.role = role; usersDoc.save(); }
 /** Trust the e-mail address without a code (used by tools/admin.js when mail is not set up yet); applies a pending change too. */
 export function adminVerifyEmail(user) {

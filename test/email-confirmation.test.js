@@ -2,6 +2,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { openVault } from '../server/lib/vault.js';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,7 +25,7 @@ async function startApp(env) {
   const port = await freePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cairn-confirm-'));
   const child = spawn(process.execPath, [path.join(ROOT, 'server/index.js')], {
-    env: { PATH: process.env.PATH, HOME: dir, CAIRN_ENV_FILE: path.join(dir, 'none.env'), DATA_DIR: dir, PORT: String(port), HOST: '127.0.0.1', PUBLIC_URL: `http://127.0.0.1:${port}`, REGISTRATION: 'open', ...env },
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, CAIRN_ENV_FILE: path.join(dir, 'none.env'), DATA_DIR: dir, CAPTCHA_MODE: 'off', PORT: String(port), HOST: '127.0.0.1', PUBLIC_URL: `http://127.0.0.1:${port}`, REGISTRATION: 'open', ...env },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   let out = '';
@@ -80,7 +81,7 @@ const BLOCKED = [
 
 describe('an account whose e-mail address is not confirmed', () => {
   let srv; let c;
-  const inbox = () => { try { return fs.readdirSync(path.join(srv.dir, 'outbox')).sort().map((f) => fs.readFileSync(path.join(srv.dir, 'outbox', f), 'utf8')); } catch { return []; } };
+  const inbox = () => { try { return fs.readdirSync(path.join(srv.dir, 'outbox')).sort().map((f) => openVault(srv.dir).readSync(path.join(srv.dir, 'outbox', f)).toString('utf8')); } catch { return []; } };
   before(async () => { srv = await startServer(); c = new Client(srv.base); });
   after(async () => { await srv.stop(); });
 

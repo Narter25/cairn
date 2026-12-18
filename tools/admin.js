@@ -9,14 +9,13 @@
 //   npm run admin -- usage [имя|e-mail]            расход лимитов по моделям
 //   npm run admin -- reset-limits <имя|e-mail|--all> [id-модели]   обнулить счётчики сообщений
 //   npm run admin -- stats                         сводка: аккаунты, чаты, место на диске
-//   npm run admin -- backup [файл.tar.gz]          резервная копия папки data/ (без кэша озвучки)
+//   npm run admin -- backup [файл.cairn-backup]    зашифрованная копия основных данных
 //
 // Пока сервер запущен, он держит данные в памяти и перезапишет ваши изменения, поэтому команды,
 // меняющие данные, просят сначала остановить сервер (флаг --force отключает проверку).
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
 
 const argv = process.argv.slice(2);
 const force = argv.includes('--force');
@@ -36,21 +35,33 @@ const HELP = `Cairn admin
   verify <имя|e-mail>                  считать e-mail подтверждённым
   role <имя|e-mail> owner|user         назначить роль
   logout <имя|e-mail>                  завершить все сеансы аккаунта
+  reset-2fa <имя|e-mail> --confirm     отключить 2FA после проверки личности и завершить сеансы
+  relocate-key --confirm               перенести прежний соседний ключ в закрытый каталог
+  migrate <новая-копия.cairn-backup>   проверить архив и заменить старую папку зашифрованной
+  recovery-keygen <новая-папка>        создать пару ключей восстановления на отдельной машине
+  backup-keys <public.pem> <файл.cairn-keys>  зашифровать оба рабочих ключа
+  recover-keys <пакет> <private.pem> <новая-папка>  извлечь ключи на отдельной машине
   usage [имя|e-mail]                   расход лимитов по моделям
   reset-limits <имя|e-mail|--all> [id] обнулить счётчики сообщений (id — например quartz-1)
   stats                                сводка: аккаунты, чаты, место на диске
-  backup [файл.tar.gz]                 резервная копия папки data/
+  read-mail <имя.eml>                  открыть локальное тестовое письмо
+  keygen <новый-файл.key>              новый отдельный ключ, права 600
+  encrypt-data <новая-папка>           перенос старых данных с шифрованием
+  backup [файл.cairn-backup]           зашифрованная копия с BACKUP_KEY_FILE
+  restore <копия> <новая-папка>        восстановление в новую зашифрованную папку
 
-Запускайте так:  npm run admin -- <команда>      Флаг --force — не проверять, запущен ли сервер.`;
+Запускайте так:  npm run admin -- <команда>      Флаг --force недоступен для переноса данных и ключа, а также сброса 2FA.`;
 
 if (!cmd || cmd === 'help' || argv.includes('--help')) { console.log(HELP); process.exit(0); }
-const COMMANDS = ['users', 'passwd', 'verify', 'role', 'logout', 'usage', 'reset-limits', 'stats', 'backup'];
+const OFFLINE = ['relocate-key', 'migrate', 'encrypt-data', 'reset-2fa'];
+const KEY_COMMANDS = ['recovery-keygen', 'backup-keys', 'recover-keys'];
+const COMMANDS = [...OFFLINE, ...KEY_COMMANDS, 'users', 'passwd', 'verify', 'role', 'logout', 'usage', 'reset-limits', 'stats', 'backup', 'restore', 'keygen', 'read-mail'];
 if (!COMMANDS.includes(cmd)) die(`Неизвестная команда «${cmd}».\n\n${HELP}`);
 
 const { cfg, modelsConfig } = await import('../server/config.js');
 
 // ───────────── сервер запущен? ─────────────
-const MUTATING = ['passwd', 'verify', 'role', 'logout', 'reset-limits'];
+const MUTATING = [...OFFLINE, 'passwd', 'verify', 'role', 'logout', 'reset-limits'];
 async function serverRunning() {
   try {
     const host = ['0.0.0.0', '::'].includes(cfg.host) ? '127.0.0.1' : cfg.host;
@@ -58,7 +69,13 @@ async function serverRunning() {
     return r.ok;
   } catch { return false; }
 }
-if (MUTATING.includes(cmd) && !force && await serverRunning()) {
+if (OFFLINE.includes(cmd) && (force || await serverRunning()))
+  die('Сначала остановите сервер. Для этой команды флаг --force недоступен.');
+if (cmd === 'relocate-key' && (argv.length !== 2 || !argv.includes('--confirm')))
+  die('Сначала проверьте резервную копию ключей. Для переноса используйте relocate-key --confirm.');
+if (cmd === 'reset-2fa' && (argv.length !== 3 || rest.length !== 1 || !argv.includes('--confirm') || all))
+  die('После проверки личности владельца укажите reset-2fa <имя|e-mail> --confirm.');
+if (MUTATING.includes(cmd) && !OFFLINE.includes(cmd) && !force && await serverRunning()) {
   die(`Сервер сейчас запущен (порт ${cfg.port}). Он хранит данные в памяти и перезапишет изменения.\nОстановите его (в Termux: Ctrl+C в сессии сервера или \`pkill -f "node server/index.js"\`), выполните команду и запустите снова.\nЕсли уверены, добавьте --force.`);
 }
 
@@ -66,21 +83,27 @@ const fmtDate = (t) => (t ? new Date(t).toISOString().slice(0, 16).replace('T', 
 const pad = (s, n) => { s = String(s); return s.length >= n ? `${s.slice(0, n - 1)}…` : s.padEnd(n); };
 
 // ───────────── резервная копия: без модулей, которые открывают данные ─────────────
-if (cmd === 'backup') {
-  if (!fs.existsSync(cfg.dataDir)) die(`Папка данных не найдена: ${cfg.dataDir}`);
-  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12);
-  const out = path.resolve(rest[0] || `cairn-backup-${stamp}.tar.gz`);
-  if (out.startsWith(cfg.dataDir + path.sep)) die('Сохраняйте копию вне папки data/.');
-  if (await serverRunning()) console.log(yellow('Сервер запущен: копия может содержать запись «на лету». Файлы пишутся атомарно, но для идеальной копии остановите сервер.'));
-  const r = spawnSync('tar', ['-czf', out, '--exclude=tts-cache', '--exclude=voices-cache.json', '--exclude=outbox', '-C', path.dirname(cfg.dataDir), path.basename(cfg.dataDir)], { encoding: 'utf8' });
-  if (r.error || r.status !== 0) die(`Не удалось создать архив (${r.error?.code === 'ENOENT' ? 'нет команды tar: в Termux `pkg install tar`' : (r.stderr || '').trim()}).`);
-  const mb = fs.statSync(out).size / 2 ** 20;
-  fs.chmodSync(out, 0o600);
-  console.log(`${green('✓')} Копия сохранена: ${out} (${mb < 1 ? `${Math.round(mb * 1024)} КБ` : `${mb.toFixed(1)} МБ`})`);
-  console.log(dim('В копии лежат хэши паролей, переписка, e-mail и серверный секрет (secret.key) — храните её так же бережно, как .env.'));
+if (['backup', 'restore', 'keygen', 'encrypt-data', 'migrate', 'relocate-key', ...KEY_COMMANDS].includes(cmd)) {
+  try {
+    if (cmd === 'backup' && await serverRunning()) console.log(yellow('Сервер запущен. Для согласованной копии остановите его перед копированием.'));
+    const { protect } = await import('./backup.js');
+    await protect(cmd, rest);
+  } catch (e) { die(e instanceof SyntaxError ? 'Некорректный формат данных. Проверьте исходные файлы.' : e.message); }
   process.exit(0);
 }
 
+if (cmd === 'read-mail') {
+  if (cfg.mail.transport !== 'file' || !/^\d+-[a-f0-9]+\.eml$/.test(rest[0] || '')) die('Укажите имя письма из outbox в режиме MAIL_TRANSPORT=file.');
+  const { openVault } = await import('../server/lib/vault.js');
+  const msg = openVault(cfg.dataDir, cfg.dataKeyFile).readSync(path.join(cfg.dataDir, 'outbox', rest[0])).toString();
+  const part = /Content-Type: text\/plain[^\r\n]*\r\nContent-Transfer-Encoding: base64\r\n\r\n([\s\S]*?)\r\n--/.exec(msg);
+  if (!part) die('Не найден текст письма.');
+  console.log(Buffer.from(part[1], 'base64').toString('utf8').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ''));
+  process.exit(0);
+}
+
+if (cmd === 'reset-2fa' && !fs.existsSync(path.join(cfg.dataDir, 'users.json')))
+  die('Проверьте DATA_DIR. Файл аккаунтов не найден.');
 const auth = await import('../server/lib/auth.js');
 const limits = await import('../server/lib/limits.js');
 
@@ -130,6 +153,15 @@ if (cmd === 'role') {
   auth.adminSetRole(u, role);
   console.log(`${green('✓')} ${bold(u.username)} теперь ${role}.`);
   await finish();
+}
+
+if (cmd === 'reset-2fa') {
+  const u = find(rest[0]);
+  if (!u.factor) die('У аккаунта не включена двухфакторная аутентификация.');
+  try { await auth.adminResetFactor(u); }
+  catch { die('Сброс не завершён. Проверьте доступ к файлам и повторите проверку аккаунта.'); }
+  console.log('2FA отключена. Сеансы и коды подтверждения отозваны. Предложите владельцу сразу настроить 2FA заново.');
+  process.exit(0);
 }
 
 if (cmd === 'logout') {

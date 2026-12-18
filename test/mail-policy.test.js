@@ -2,6 +2,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { openVault } from '../server/lib/vault.js';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +18,7 @@ function run(env, code) {
   try {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
       cwd: ROOT, encoding: 'utf8', timeout: 30_000,
-      env: { PATH: process.env.PATH, HOME: dir, CAIRN_ENV_FILE: path.join(dir, 'none.env'), DATA_DIR: dir, ...env }
+      env: { PATH: process.env.PATH, HOME: dir, CAIRN_ENV_FILE: path.join(dir, 'none.env'), DATA_DIR: path.join(dir, 'data'), ...env }
     });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout.trim().split('\n').pop());
@@ -90,7 +91,7 @@ describe('the mail volume guard', () => {
 const mails = (dir) => {
   try {
     return fs.readdirSync(path.join(dir, 'outbox')).map((f) => {
-      const raw = fs.readFileSync(path.join(dir, 'outbox', f), 'utf8');
+      const raw = openVault(dir).readSync(path.join(dir, 'outbox', f)).toString('utf8');
       const head = raw.split(/\r?\n\r?\n/)[0];
       const subject = (/Subject: (.*)/.exec(head)?.[1] || '').replace(/=\?UTF-8\?B\?([^?]+)\?=/g, (_, b) => Buffer.from(b, 'base64').toString('utf8'));
       return { to: (/To: (.*)/.exec(head)?.[1] || '').trim().toLowerCase(), subject };

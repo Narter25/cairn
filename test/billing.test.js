@@ -4,6 +4,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs';
+import { openVault } from '../server/lib/vault.js';
 import path from 'node:path';
 import { startServer, Client, freePort, ask } from './helpers.js';
 
@@ -41,7 +42,7 @@ const messagesTo = (chat) => calls('sendMessage').filter(p => String(p.chat_id) 
 let srv; let owner; let bob;
 const readCode = (to) => {
   const dir = path.join(srv.dir, 'outbox');
-  const mails = fs.readdirSync(dir).sort().map(f => fs.readFileSync(path.join(dir, f), 'utf8')).filter(raw => new RegExp(`To: .*${to}`, 'i').test(raw));
+  const mails = fs.readdirSync(dir).sort().map(f => openVault(srv.dir).readSync(path.join(dir, f)).toString('utf8')).filter(raw => new RegExp(`To: .*${to}`, 'i').test(raw));
   const part = /Content-Type: text\/plain[^\r\n]*\r\nContent-Transfer-Encoding: base64\r\n\r\n([\s\S]*?)\r\n--/.exec(mails.at(-1) || '')?.[1] || '';
   return /\b(\d{6})\b/.exec(Buffer.from(part.replace(/\s+/g, ''), 'base64').toString('utf8'))?.[1];
 };
@@ -336,7 +337,7 @@ describe('deleting an account', () => {
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const cancels = calls('editUserStarSubscription').slice(before);
     assert.ok(cancels.some(c => c.is_canceled === true && c.user_id === BOB_TG));
-    const file = JSON.parse(fs.readFileSync(path.join(srv.dir, 'billing.json'), 'utf8'));
+    const file = JSON.parse(openVault(srv.dir).readSync(path.join(srv.dir, 'billing.json')).toString('utf8'));
     assert.deepEqual(Object.values(file.subs), []);
     assert.ok(Object.values(file.charges).every(c => c.uid == null), 'receipts stay, the link to a person does not');
   });

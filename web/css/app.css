@@ -124,6 +124,11 @@
 .home-hero .logo { flex: none; }
 .home-greet { margin: 0; min-height: 1.2em; font: 400 clamp(31px, 3.5vw, 44px)/1.2 var(--serif); letter-spacing: -.037em; text-wrap: balance; overflow-wrap: anywhere; }
 .home-composer { width: min(100%, 740px); margin-bottom: auto; }
+.home-privacy { max-width: 62ch; margin: 8px auto 0; color: var(--text-2); font-size: 12px; line-height: 1.4; text-align: center; }
+.captcha-listen { display: inline-flex; align-items: center; gap: 7px; justify-self: start; min-height: 40px; }
+.captcha-image { display: flex; align-items: center; gap: 8px; }
+.captcha-image img { border-radius: var(--r-s); max-width: calc(100% - 48px); object-fit: contain; }
+.factor-output { font: 14px/1.5 var(--mono); resize: none; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 .home::before { transition: opacity var(--dur-2) var(--ease); }
 :root[data-chat-background="off"] .home::before { content: none; }
 :root[data-chat-background] .home.sending::before { opacity: 0; }

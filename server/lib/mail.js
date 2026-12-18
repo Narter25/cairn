@@ -6,6 +6,7 @@ import os from 'node:os';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { vault } from './vault.js';
 import { cfg, brand } from '../config.js';
 
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
@@ -162,10 +163,12 @@ async function brevoSend({ from, to, subject, text, html }) {
   return { ok: true };
 }
 async function fileSend(msg) {
+  const storage = vault();
   const dir = path.join(cfg.dataDir, 'outbox');
   await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
   const name = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}.eml`;
-  await fsp.writeFile(path.join(dir, name), buildMime(msg), { mode: 0o600 });
+  const file = path.join(dir, name);
+  await fsp.writeFile(file, storage.seal(file, buildMime(msg)), { mode: 0o600 });
   console.warn(`[mail] DEV transport: wrote ${name} to data/outbox (nothing was actually sent)`);
   return { ok: true, file: name };
 }

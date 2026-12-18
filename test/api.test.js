@@ -2,6 +2,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { openVault } from '../server/lib/vault.js';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { startServer, Client, ask, sleep } from './helpers.js';
@@ -19,7 +20,7 @@ function decodeMail(raw) {
   const body = /base64/i.test(raw.slice(raw.indexOf('text/plain'), raw.indexOf('text/plain') + 200)) ? Buffer.from(part.replace(/\s+/g, ''), 'base64').toString('utf8') : part;
   return { to: /To: (.*)/.exec(head)?.[1]?.trim() || '', subject, body, text: `${subject}\n${body}` };
 }
-const outbox = (s = srv) => { try { return fs.readdirSync(path.join(s.dir, 'outbox')).sort().map(f => decodeMail(fs.readFileSync(path.join(s.dir, 'outbox', f), 'utf8'))); } catch { return []; } };
+const outbox = (s = srv) => { try { return fs.readdirSync(path.join(s.dir, 'outbox')).sort().map(f => decodeMail(openVault(s.dir).readSync(path.join(s.dir, 'outbox', f)).toString('utf8'))); } catch { return []; } };
 const lastCode = (to, s = srv) => {
   const mails = outbox(s).filter(m => m.to.toLowerCase().includes(to.toLowerCase()) && /\b\d{6}\b/.test(m.body));
   return /\b(\d{6})\b/.exec(mails[mails.length - 1]?.body || '')?.[1];
@@ -38,7 +39,8 @@ describe('basics and security', () => {
   it('carries the existing 1.5 window into 1.6 without resetting usage or ignoring overrides', () => {
     const dir = fs.mkdtempSync(path.join(srv.dir, 'migration-'));
     const start = Date.now() - 1500;
-    fs.writeFileSync(path.join(dir, 'usage.json'), JSON.stringify({ u: { one: { 'topaz-1.5': { start, count: 2 } } } }));
+    const db = openVault(dir, '', true), usage = path.join(dir, 'usage.json');
+    fs.writeFileSync(usage, db.seal(usage, JSON.stringify({ u: { one: { 'topaz-1.5': { start, count: 2 } } } })));
     const script = `
       import { resolveModelId, status, reserve, flushLimits } from './server/lib/limits.js';
       const id = resolveModelId('topaz-1.5');
@@ -53,7 +55,7 @@ describe('basics and security', () => {
     assert.equal(r.before.remaining, 3);
     assert.equal(r.before.resetsAt, start + r.before.windowMs);
     assert.equal(r.after.used, 3);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'usage.json'))).u.one, { 'topaz-1.6': { start, count: 3 } });
+    assert.deepEqual(JSON.parse(db.readSync(usage)).u.one, { 'topaz-1.6': { start, count: 3 } });
   });
 
   it('health and anonymous session', async () => {
