@@ -3,13 +3,13 @@
 import { h, icon, iconButton, button, segmented, switchEl, avatarEl, field, toast, openModal, confirmDialog } from '../ui.js';
 import { t, register, onLang, errorText, fmtDate, getLang } from '../i18n.js';
 import { api } from '../api.js';
-import { S, on, settings, updateSettings, mergeUser, signOut, quotaView, currentModelId, currentEffort, modelById } from '../state.js';
+import { S, on, emit, settings, updateSettings, mergeUser, signOut, quotaView, currentModelId, currentEffort, modelById, modelLocked } from '../state.js';
 import { logo } from '../logo.js';
 import { speak, stopSpeaking, speakingId } from '../voice.js';
 import { refreshPushState, enablePush, disablePush, sendTestPush, pushState, inApp } from '../notify.js';
 import { openVerifyEmail } from './auth.js';
-import { gems } from './models.js';
-import { openPlans, planOf } from './billing.js';
+import { gems, generationTabs } from './models.js';
+import { openPlans, planOf, planLabelFor } from './billing.js';
 
 register({
   en: {
@@ -206,6 +206,7 @@ function appearanceTab() {
 function chatTab(cx) {
   const s = settings();
   const enter = segmented({ label: t('set.enter'), value: s.enterSends || 'auto', options: ['auto', 'on', 'off'].map((v) => ({ value: v, label: t(`set.enter.${v}`) })), onChange: (v) => save({ enterSends: v }) });
+  enter.classList.add('send-keys');
   const web = switchEl({ checked: s.autoSearch !== false, label: t('set.search'), onChange: (v) => save({ autoSearch: v }) });
 
   // default model and reasoning effort for the next new chat
@@ -217,27 +218,70 @@ function chatTab(cx) {
     if (!m) { effHost.replaceChildren(); return; }
     const hint = h('small', null, t(`models.hint.${effort}`));
     const seg = segmented({ label: t('models.effort'), value: effort, options: (m.efforts || ['auto']).map((v) => ({ value: v, label: t(`models.effort.${v}`) })), onChange: (v) => { save({ effort: v }); hint.textContent = t(`models.hint.${v}`); } });
-    effHost.replaceChildren(h('div', { class: 'srow-t' }, h('b', null, t('models.effort')), hint), seg);
+    effHost.replaceChildren(h('div', { class: 'srow-t' }, h('b', null, t('models.effort') + ' · ' + m.label), hint), seg);
   };
   const cards = [];
   const paintSel = () => { const { id } = cur(); cards.forEach(({ el, m }) => el.setAttribute('aria-checked', String(m.id === id))); };
   const choose = (m) => {
     if (!m.configured) return;
+    if (modelLocked(m)) {
+      openPlans({ family: m.family, model: m.label, onUnlocked: () => { if (!modelLocked(m)) choose(m); } });
+      return;
+    }
     const effort = m.efforts?.includes(cur().effort) ? cur().effort : (m.defaultEffort || 'auto');
     save({ model: m.id, effort }); paintSel(); paintEffort();
   };
-  for (const m of S.models || []) {
+  const tabs = generationTabs(list, cur().id, paintCards);
+  function paintCards() {
+    cards.length = 0;
+    list.replaceChildren();
+    for (const m of tabs.profiles()) addCard(m);
+    paintSel();
+  }
+  function addCard(m) {
     const q = quotaView(m.id);
     const el = h('div', { class: 'vcard mcard', role: 'radio', tabindex: '0', 'aria-disabled': String(!m.configured), onclick: () => choose(m), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(m); } } },
       h('span', { class: 'vradio' }),
       h('span', { class: 'vmain' }, h('b', null, h('span', { class: 'mgems' }, gems(m.tier || 1)), h('span', null, m.label || m.name)), h('small', null, m.configured ? loc(m.tagline) : t('models.no_key'))),
-      m.configured ? h('span', { class: `model-limit${q.blocked ? ' out' : ''}` }, q.blocked ? t('models.used_up') : t('models.left', { left: q.remaining, limit: q.limit })) : null);
+      m.configured && modelLocked(m) ? h('span', { class: 'model-limit' }, t('models.locked', { plan: planLabelFor(m.family) }))
+        : m.configured ? h('span', { class: `model-limit${q.blocked ? ' out' : ''}` }, q.blocked ? t('models.used_up') : t('models.left', { left: q.remaining, limit: q.limit })) : null);
     cards.push({ el, m }); list.append(el);
   }
-  paintSel(); paintEffort();
+  paintCards(); paintEffort();
+  const tr=(ru,en)=>getLang()==='ru'?ru:en;
+  const toggle=(key,ru,en,desc='',disabled=false)=>{
+    const label=tr(ru,en);
+    const control=switchEl({checked:!disabled && !!s[key],label,onChange:v=>save({[key]:v})});
+    control.disabled=disabled;
+    return row(label,desc,control,{inline:true});
+  };
+  const runtimes = S.features.sandboxLanguages?.map(lang=>lang==='python' ? 'Python' : 'JavaScript');
+  const formats = S.features.formats?.map(f=>f.toUpperCase());
+  const notes=(key,ru,en,maxlength)=>h('label',{class:'srow stack'},h('b',null,tr(ru,en)),
+    h('textarea',{class:'input cairn-notes',rows:3,maxlength,value:s[key] || '',onchange:e=>save({[key]:e.target.value})}));
+  const channels = S.features.channels || [];
+  const selected = new Set(s.providers || channels.map(c => c.id));
+  const permissions = channels.map(({id, number, profiles}) => {
+    const label = tr('Канал ', 'Channel ') + number;
+    return row(label, profiles.join(' · '), switchEl({ checked: selected.has(id), label, onChange: v => {
+      if (v) selected.add(id); else selected.delete(id);
+      save({ providers: [...selected] });
+    } }), { inline: true });
+  });
   void cx;
   return [
-    section(t('set.default_model'), h('p', { class: 'sdesc' }, t('set.default_model_d')), list, card(effHost)),
+    section(t('set.default_model'), h('p', { class: 'sdesc' }, t('set.default_model_d')), tabs.el, card(effHost)),
+    section(tr('Контекст','Context'),card(notes('instructions','Мои инструкции','Custom instructions',3000),
+      notes('memory','Память между чатами','Memory across chats',6000),
+      toggle('semantic','Семантический поиск','Semantic search',tr('Нужен локальный сервис векторов.','Requires a local embedding service.')),
+      toggle('research','Повторный поиск для сверки','Cross-check sources',tr('Работает при включённом поиске.','Requires web search.')),
+      toggle('interimVoice','Черновая расшифровка голоса','Interim voice transcript',tr('До трёх дополнительных отправок записи в сервис распознавания.','Up to three extra uploads to the recognition service.')),
+      toggle('autoTest','Запуск отдельных тестов','Run standalone tests',
+        runtimes?.length ? runtimes.join(' · ') : tr('На сервере нет настроенного контейнера.','No isolated runtime is configured.'), runtimes?.length===0),
+      formats && row(tr('Экспорт документов','Document export'), formats.length ? formats.join(' · ') :
+        tr('На сервере нет модулей экспорта.','No document renderers are installed.'), null))),
+    section(tr('Обработка данных','Data processing'),h('p',{class:'sdesc'},tr('Выберите каналы, по которым можно передавать сообщения, историю и вложения на обработку. Поиск и голос настраиваются отдельно.','Choose which channels may process messages, history and files. Search and voice have separate settings.')),
+      card(toggle('strict','Без резервных маршрутов и снижения лимита','Disable fallback and smaller output limits'),...permissions)),
     section(null, card(row(t('set.enter'), t('set.enter_d'), enter), row(t('set.search'), t('set.search_d'), web, { inline: true })))
   ];
 }
@@ -441,7 +485,7 @@ function securityTab(cx) {
   ];
 }
 
-function aboutTab() {
+function aboutTab(cx) {
   const app = S.app || {};
   const models = (S.models || []).map((m) => h('div', { class: 'srow model-row' },
     h('span', { class: 'model-gems' }, gems(m.tier || 1)),
@@ -453,6 +497,8 @@ function aboutTab() {
   return [
     h('div', { class: 'about-hero' }, logo({ size: 76, animated: true }), h('h2', null, app.assistant || 'Cairn'), h('p', null, t('set.about_by', { company: app.company || 'Fieldstone Labs' })),
       loc(app.tagline) ? h('p', { class: 'about-tag' }, loc(app.tagline)) : null, h('span', { class: 'badge' }, t('set.version', { v: app.version || '' }))),
+    app.version === '1.3.0' && button(getLang() === 'ru' ? 'Посмотреть анонс поколения 1.7' : 'Watch the Generation 1.7 preview',
+      { icon: 'play', cls: 'intro-replay', onclick: () => { cx.close(); emit('generation:open'); } }),
     models.length ? section(t('set.models'), card(...models)) : null,
     section(t('set.shortcuts'), card(
       row(t('set.sc_search'), null, kbd(mod, 'K'), { inline: true }), row(t('set.sc_new'), null, kbd(mod, 'Shift', 'O'), { inline: true }),

@@ -30,7 +30,7 @@ const TERMS = [
   '1. You buy time-limited access to the Cairn models named in the plan (a digital service). Prices are in Telegram Stars.',
   '2. Access starts when Telegram confirms the payment and is added after any time you already have.',
   '3. Monthly plans renew every 30 days until you cancel them in Telegram (Settings → My Stars → Subscriptions). After cancelling, access stays until the end of the paid period. Yearly plans are one payment for 365 days and do not renew by themselves.',
-  '4. The models run on third-party engines and have a message limit per time window. Availability and the quality of answers cannot be guaranteed.',
+  '4. Each Cairn profile has a message limit per time window. Availability and the quality of answers cannot be guaranteed.',
   '5. Refunds: if the service was not delivered, or you paid by mistake and have not used it, send /paysupport within 7 days with a short description. A refund goes back to your Stars balance.',
   '6. Do not share or resell your access. Access may be ended for abuse; unused paid time is then refunded.',
   '7. Plans and prices may change. A change never touches time that is already paid for.',

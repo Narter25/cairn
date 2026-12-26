@@ -1271,6 +1271,10 @@ public class MainActivity extends Activity {
         String body = line.substring(6);
         if (body.equals("theme:light")) applyTheme(true);
         else if (body.equals("theme:dark")) applyTheme(false);
+        else if (body.equals("notify:clear")) {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) nm.cancel(NOTIFY_ID);
+        }
         else if (body.equals("notify:ask")) askNotifications(false);
         else if (body.equals("notify:ask!")) askNotifications(true);
         else if (body.startsWith("reply:") && body.length() < 600) showReply(body.substring(6));
@@ -1481,7 +1485,7 @@ public class MainActivity extends Activity {
         foreground = true;
         if (web != null) {
             web.onResume();
-            web.evaluateJavascript("window.__cairnBg=false", null);
+            web.evaluateJavascript("window.__cairnBg=false;window.dispatchEvent(new Event('cairn-resume'))", null);
         }
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) nm.cancel(NOTIFY_ID);              // the person is back: the notification has done its job
@@ -1494,7 +1498,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         foreground = false;
         if (web != null) {
-            web.evaluateJavascript("window.__cairnBg=true", null);   // JavaScript keeps running in the background; the page knows it is not on screen
+            web.evaluateJavascript("window.__cairnBg=true;window.dispatchEvent(new Event('cairn-pause'))", null);   // JavaScript keeps running in the background; the page knows it is not on screen
             web.onPause();
         }
         CookieManager.getInstance().flush();

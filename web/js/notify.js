@@ -62,7 +62,7 @@ export async function enablePush() {
   return true;
 }
 export async function disablePush() {
-  if (inApp) { subscribed = false; return; }
+  if (inApp) { signal('notify:clear'); subscribed = false; return; }
   try {
     const reg = await registration(); const sub = await reg?.pushManager?.getSubscription();
     if (sub) { await api.post('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }

@@ -70,7 +70,7 @@ register({
   }
 });
 
-const SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock allow-presentation';   // never allow-same-origin
+const SANDBOX = 'allow-scripts allow-pointer-lock';
 const DEVICES = { desktop: null, tablet: { w: 820, h: 1180 }, phone: { w: 390, h: 844 } };
 const DEVICE_ICON = { desktop: 'monitor', tablet: 'tablet', phone: 'smartphone' };
 const TAB_ICON = { preview: 'eye', code: 'code', changes: 'diff', history: 'history' };
@@ -107,7 +107,7 @@ function splitHtmlLines(html) {
 function normFile(r, path) {
   const content = typeof r?.content === 'string' ? r.content : null;
   return {
-    path: r?.path || path, content, binary: content == null,
+    path:r?.path || path,version:r?.version,branch:r?.branch,content, binary: content == null,
     size: r?.size ?? (content != null ? new Blob([content]).size : 0), lines: r?.lines ?? (content != null ? countLines(content) : 0), lang: r?.lang || langOf(path)
   };
 }
@@ -546,7 +546,7 @@ export function createProjectPanel({ chatId, onClose, mode = 'owner', token = nu
       if (running || shared || f.content == null) return;
       const ta = h('textarea', { class: 'pp-editor', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', wrap: 'off' });
       ta.value = f.content;
-      editing = { path: f.path, ta, dirty: false, saving: false, orig: f.content, saveBtn: null };
+      editing = { path:f.path,version:f.version ?? version,branch:f.branch,ta, dirty: false, saving: false, orig: f.content, saveBtn: null };
       ta.addEventListener('input', () => { editing.dirty = ta.value !== editing.orig; if (editing.saveBtn) editing.saveBtn.disabled = !editing.dirty || editing.saving; });
       ta.addEventListener('keydown', (e) => {
         if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -571,7 +571,7 @@ export function createProjectPanel({ chatId, onClose, mode = 'owner', token = nu
       if (!ed || ed.saving || !ed.dirty) return;
       ed.saving = true; if (ed.saveBtn) ed.saveBtn.disabled = true;
       try {
-        const r = await api.put(`${root}/project/file`, { path: ed.path, content: ed.ta.value });
+        const r = await api.put(`${root}/project/file`, { path:ed.path,content:ed.ta.value,version:ed.version,branch:ed.branch });
         applyState(r);                                    // the code view skips its reload while `editing` is set …
         emit('project:changed', { chatId, version });
         editing = null;
@@ -719,7 +719,7 @@ export function createProjectPanel({ chatId, onClose, mode = 'owner', token = nu
   paintStatic();
   offs.push(onLang(() => { paintStatic(); if (!views.code?.dirty()) rebuildViews(); }));
   return {
-    el, open, close, toggle() { if (isOpen) close(); else open({}); }, isOpen: () => isOpen,
+    el,open,close,dirty:()=>!!views.code?.dirty(),toggle() { if (isOpen) close(); else open({}); }, isOpen: () => isOpen,
     update(p = {}) { applyState({ version: p.version, files: p.files }); },
     setRunning(b) { running = !!b; pill.hidden = !running; el.classList.toggle('is-running', running); for (const v of Object.values(views)) v.setRunning?.(); },
     destroy() {

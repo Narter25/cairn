@@ -1,7 +1,7 @@
 // The input: auto-growing textarea, attachments, inline model + effort picker, voice message / live voice, send / stop.
 // onSend(payload) may return a promise: the text and files are cleared only when it resolves (a rejection keeps them).
 import { h, icon, iconButton, openMenu, autosize, debounce, isTouch, store, toast } from '../ui.js';
-import { register, t, onLang, fmtDuration } from '../i18n.js';
+import { register, t, getLang, onLang, fmtDuration } from '../i18n.js';
 import { S, on, setting, quotaView, modelById, currentModelId, currentEffort } from '../state.js';
 import { parseCommand } from '../commands.js';
 import { runCommand } from '../timers.js';
@@ -24,6 +24,10 @@ register({
 
 const enterSends = () => { const v = setting('enterSends'); return v === 'on' || (v !== 'off' && !isTouch()); };
 
+export function uploadBlocked(items,unfinished=false) {
+  return !!unfinished || items.some(e=>e.status!=='done' || !e.parts?.length || e.parts.some(p=>!p.id));
+}
+
 export function createComposer({ chatId = null, getChat, onSend, onStop, isRunning, placeholder, autofocus = false, dropTarget } = {}) {
   // Chat IDs already identify their owner. A new chat used to share one draft across accounts.
   const draftKey = `cairn.draft.${chatId || `home.${S.user.id}`}`;
@@ -35,7 +39,18 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
   const chatNow = () => (sel ? { model: sel.model, effort: sel.effort } : (getChat?.() || null));
   const selection = () => { const c = chatNow(); const model = currentModelId(c); return { model, effort: currentEffort(model, c) }; };
   const picker = createModelPicker({ getChat: chatNow, onChange: (s) => { sel = s; paintAll(); } });
-  const att = createAttachments({ getChatId: () => chatId, onChange: () => paintSend() });
+  const partsKey = draftKey+'.parts';
+  const restored = store.get(partsKey,{});
+  let unfinished = !!restored?.unfinished, submission = null;
+  function persistParts() {
+    if (!S.user) return;
+    const items = att.items();
+    const parts = items.filter(e=>e.status==='done').flatMap(e=>e.parts);
+    const blocked = uploadBlocked(items,unfinished);
+    if (parts.length || blocked) store.set(partsKey,{parts,unfinished:blocked});
+    else store.del(partsKey);
+  }
+  const att = createAttachments({ getChatId: () => chatId, onChange: () => { persistParts(); paintAll(); } });
 
   const ta = h('textarea', { class: 'cmp-input', rows: 1, enterkeyhint: 'send', autocomplete: 'off' });
   autosize(ta, Math.round(Math.min(360, Math.max(120, innerHeight * 0.4))));
@@ -56,7 +71,7 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
 
   // ───── state painting ─────
   const limit = () => { const { model } = selection(); const q = model ? quotaView(model) : null; return q?.blocked ? { model, q } : null; };
-  const canSend = () => !!(ta.value.trim() || att.ids().length) && !att.busy() && (!limit() || (!att.items().length && parseCommand(ta.value.trim()))) && !reason && !sending;
+  const canSend = () => !!(ta.value.trim() || att.ids().length) && !uploadBlocked(att.items(),unfinished) && (!limit() || (!att.items().length && parseCommand(ta.value.trim()))) && !reason && !sending;
   function paintSend() {
     const running = !!isRunning?.();
     const mode = running ? 'stop' : (ta.value.trim() || att.ids().length) ? 'send' : 'live';
@@ -70,6 +85,12 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
   function paintNote() {
     const lim = limit();
     note.replaceChildren();
+    if (unfinished || att.items().some(e=>e.status==='error')) {
+      note.hidden = false;
+      note.append(h('span',null,getLang()==='ru'?'Загрузка файла не завершена. Прикрепите его заново или удалите.':'An upload failed. Retry or remove it.'));
+      if (unfinished) note.append(h('button',{type:'button',class:'link-btn',onclick:()=>{unfinished=false;persistParts();paintAll();}},getLang()==='ru'?'Убрать незавершённое':'Dismiss incomplete'));
+      return;
+    }
     if (lim) {
       const label = modelById(lim.model)?.label || lim.model;
       note.append(icon('clock', { size: 16 }), h('span', null, lim.q.resetsAt ? t('composer.limit', { model: label, time: fmtDuration(Math.max(0, lim.q.resetsAt - Date.now())) }) : t('composer.limit_now', { model: label })),
@@ -87,8 +108,18 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
   function paintAll() { paintStatic(); paintNote(); paintSend(); picker.refresh(); }
 
   // ───── text, draft ─────
-  const saveDraft = debounce(() => { const v = ta.value; if (v.trim()) store.set(draftKey, v); else store.del(draftKey); }, 300);
+  const saveDraft = debounce(() => { if (!S.user) return; const v = ta.value; if (v.trim()) store.set(draftKey, v); else store.del(draftKey); }, 300);
   ta.value = store.get(draftKey, '') || '';
+  if (Array.isArray(restored?.parts) && restored.parts.length) att.restore(restored.parts);
+  function persistDraft() {
+    if (!S.user) return;
+    if (ta.value.trim()) store.set(draftKey,ta.value); else store.del(draftKey);
+    persistParts();
+  }
+  for (const event of ['pagehide','cairn-pause']) {
+    window.addEventListener(event,persistDraft);
+    offs.push(()=>window.removeEventListener(event,persistDraft));
+  }
   ta.addEventListener('input', () => { saveDraft(); paintSend(); });
   ta.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
@@ -100,7 +131,7 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
   async function submit({ text, voice = false } = {}) {
     const value = (text ?? ta.value).trim();
     const ids = att.ids();
-    if ((!value && !ids.length) || sending || isRunning?.() || att.busy() || reason) return;
+    if ((!value && !ids.length) || sending || isRunning?.() || uploadBlocked(att.items(),unfinished) || reason) return;
     if (!att.items().length) {
       const result = runCommand(value);
       if (result !== null) {
@@ -110,15 +141,18 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
       }
     }
     if (limit()) return;
-    sending = true; paintSend();
+    sending = true; ta.readOnly=true; attachBtn.disabled=true; paintSend();
     const { model, effort } = selection();
     try {
-      await onSend?.({ text: value, attachments: ids, model, effort, voice });
-      if (text === undefined) setText('');
-      att.clear(); saveDraft.cancel(); store.del(draftKey);
+      const key=JSON.stringify([value,ids,model,effort,voice]);
+      if (submission?.key!==key) submission={key,id:Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')};
+      await onSend?.({ text:value,attachments:ids,model,effort,voice,requestId:submission.id });
+      submission=null;
+      if (text===undefined && ta.value.trim()===value) setText('');
+      att.clear(); saveDraft.cancel(); persistDraft();
       if (!isTouch()) ta.focus({ preventScroll: true });
     } catch { /* the owner already told the person what went wrong; text and files stay */ }
-    finally { sending = false; paintSend(); }
+    finally { sending=false; ta.readOnly=false; attachBtn.disabled=false; paintSend(); }
   }
 
   // ───── attach / voice ─────
@@ -161,9 +195,9 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
     setRunning: () => paintSend(),
     setDisabled(text) { reason = text || null; paintNote(); paintSend(); },
     refresh: paintAll,
-    openModels: () => picker.open(),
+    openModels: options => picker.open(options),
     destroy() {
-      saveDraft.cancel(); if (ta.value.trim()) store.set(draftKey, ta.value);
+      saveDraft.cancel(); persistDraft();
       try { rec?.cancel(); } catch { /* ignore */ }
       try { live?.close(); } catch { /* ignore */ }
       offs.forEach(f => f()); picker.destroy(); removeDropZone(); att.destroy(); el.remove();

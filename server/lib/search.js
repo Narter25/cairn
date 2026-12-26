@@ -1,3 +1,5 @@
+import { pipeline } from 'node:stream/promises';
+import { Writable } from 'node:stream';
 // Web search and page reading, with an SSRF guard (the server may live on a phone inside your LAN).
 import dns from 'node:dns/promises';
 import net from 'node:net';
@@ -45,7 +47,7 @@ export async function safeFetch(url, { maxBytes = 1_500_000, timeout = 12_000, h
       const req = mod.request({
         protocol: u.protocol, hostname: u.hostname.replace(/^\[|\]$/g, ''), port, path: u.pathname + u.search, method, timeout,
         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CairnBot/1.0; +https://localhost)', 'Accept-Encoding': 'gzip, deflate, br', Accept: '*/*', ...headers },
-        lookup: (_h, _o, cb) => cb(null, addr.address, addr.family)
+        agent:false, lookup: (_h, opts, cb) => opts?.all ? cb(null,[addr]) : cb(null,addr.address,addr.family)
       }, resolve);
       req.on('timeout', () => req.destroy(new Error('timeout')));
       req.on('error', reject);
@@ -53,23 +55,26 @@ export async function safeFetch(url, { maxBytes = 1_500_000, timeout = 12_000, h
       req.end();
     });
     if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
-      res.resume();
-      u = new URL(res.headers.location, u);
+      res.destroy();
+      const next = new URL(res.headers.location,u);
+      if (next.origin !== u.origin && (body || Object.keys(headers).length)) throw new Error('Cross-origin redirect refused');
+      u = next;
       continue;
     }
     const enc = String(res.headers['content-encoding'] || '').toLowerCase();
-    let stream = res;
-    if (enc === 'gzip') stream = res.pipe(zlib.createGunzip());
-    else if (enc === 'deflate') stream = res.pipe(zlib.createInflate());
-    else if (enc === 'br') stream = res.pipe(zlib.createBrotliDecompress());
+    const transforms = [];
+    for (const coding of enc.split(',').map(x=>x.trim()).reverse()) {
+      if (!coding || coding==='identity') continue;
+      if (transforms.length>=2 || !['gzip','deflate','br'].includes(coding)) { res.destroy(); throw new Error('Unsupported compression'); }
+      transforms.push(coding==='gzip'?zlib.createGunzip():coding==='deflate'?zlib.createInflate():zlib.createBrotliDecompress());
+    }
     const chunks = [];
     let size = 0;
-    await new Promise((resolve, reject) => {
-      stream.on('data', c => { size += c.length; if (size > maxBytes) { res.destroy(); resolve(); return; } chunks.push(c); });
-      stream.on('end', resolve);
-      stream.on('error', reject);
-      res.on('close', resolve);
-    });
+    await pipeline(res,...transforms,new Writable({write(chunk,_,cb) {
+      size+=chunk.length;
+      if (size>maxBytes) return cb(new Error('Page size limit exceeded'));
+      chunks.push(chunk); cb();
+    }}),{signal:AbortSignal.timeout(timeout)});
     return { status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks), url: u.href };
   }
   throw new Error('too many redirects');

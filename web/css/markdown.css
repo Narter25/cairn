@@ -68,3 +68,8 @@
   background: var(--accent); animation: caret 1s steps(2, jump-none) infinite;
 }
 @keyframes caret { 0% { opacity: 1; } 50% { opacity: .15; } 100% { opacity: 1; } }
+.md-flow {margin:1em 0;overflow-wrap:anywhere}
+.md-flow>div {display:grid;grid-template-columns:1fr auto 1fr;gap:.7em;align-items:center;margin:.5em 0}
+.md-flow span {padding:.6em;border:1px solid currentColor;border-radius:.65em;text-align:center}
+.md-flow summary {font-size:.84em;cursor:pointer}
+math[display="block"] {display:block;overflow-x:auto;padding:.45em 0}

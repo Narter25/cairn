@@ -16,6 +16,7 @@
   --spring: cubic-bezier(.34, 1.56, .64, 1);
   --dur-1: 120ms; --dur-2: 200ms; --dur-3: 340ms;
   --blur: 18px;
+  --settle: cubic-bezier(.22, 1, .32, 1);
   /* The Android app draws the page under its see-through status and navigation bars and reports their height as
      --cairn-sat / --cairn-sab (MainActivity); browsers and iOS report it through env(). The larger of the two wins. */
   --safe-t: max(env(safe-area-inset-top, 0px), var(--cairn-sat, 0px)); --safe-b: max(env(safe-area-inset-bottom, 0px), var(--cairn-sab, 0px));
@@ -128,6 +129,9 @@ img, svg, video, canvas { max-width: 100%; }
 .btn:hover { background: var(--glass-bg-strong); }
 .btn:hover::before { opacity: .9; }
 .btn:active { transform: scale(.965); }
+.btn:active:not(:disabled), .icon-btn:active:not(:disabled), .menu-item:active:not(:disabled) {
+  transition-duration: 85ms; transition-timing-function: ease-out;
+}
 .btn[disabled], .btn.disabled { opacity: .45; pointer-events: none; }
 .btn.sm { --h: 32px; padding: 0 12px; font-size: 13px; }
 .btn.lg { --h: 48px; padding: 0 22px; font-size: 15.5px; }
@@ -199,7 +203,20 @@ svg.icon { display: block; flex: none; stroke: currentColor; fill: none; stroke-
 .segmented { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--r-pill); background: var(--surface-2); border: 1px solid var(--border); }
 .segmented > button { height: 30px; padding: 0 12px; border-radius: var(--r-pill); font-size: 13px; font-weight: 560; color: var(--muted); transition: background var(--dur-2) var(--ease), color var(--dur-2), box-shadow var(--dur-2); white-space: nowrap; }
 .segmented > button:hover { color: var(--text); }
-.segmented > button[aria-pressed="true"], .segmented > button[aria-checked="true"] { background: var(--seg-on, var(--surface)); color: var(--text); box-shadow: var(--shadow-1); }
+.segmented > button { position: relative; }
+.segmented { position: relative; isolation: isolate; }
+.segmented > button::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: -1;
+  background: var(--seg-on, var(--surface)); box-shadow: var(--shadow-1); opacity: 0;
+}
+.segmented > button[aria-checked="true"]::before { opacity: 1; }
+.segmented > button.glide[aria-checked="true"]::before { animation: selection-glide 280ms var(--settle); }
+@keyframes selection-glide {
+  from { transform-origin: left center; transform: translate(var(--from-x), var(--from-y)) scaleX(var(--from-scale)); }
+  to { transform-origin: left center; transform: none; }
+}
+:root[data-perf="low"] .segmented > button.glide::before { animation: none; }
+.segmented > button[aria-pressed="true"], .segmented > button[aria-checked="true"] { color: var(--text); }
 .segmented > button[disabled] { opacity: .4; pointer-events: none; }
 
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--r-pill); font-size: 12.5px; font-weight: 520; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--border); max-width: 100%; }
@@ -247,7 +264,7 @@ svg.icon { display: block; flex: none; stroke: currentColor; fill: none; stroke-
 .modal {
   display: flex; flex-direction: column; width: min(560px, 100%); max-height: min(88vh, 860px); border-radius: var(--r-xl);
   background: var(--glass-bg-strong); border: 1px solid var(--glass-border); box-shadow: inset 0 1px 0 var(--glass-hi), var(--shadow-3);
-  -webkit-backdrop-filter: blur(26px) saturate(1.7); backdrop-filter: blur(26px) saturate(1.7); animation: dialog-in 260ms var(--ease); transform-origin: center;
+  -webkit-backdrop-filter: blur(26px) saturate(1.7); backdrop-filter: blur(26px) saturate(1.7); animation: dialog-in 290ms var(--settle); transform-origin: center;
 }
 :root[data-glass="off"] .modal, :root[data-perf="low"] .modal { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; border-color: var(--border); }
 .modal.wide { width: min(860px, 100%); }
@@ -306,9 +323,9 @@ html.modal-open .toast.leaving { animation-name: toast-out-top; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes shimmer { to { background-position: -200% 0; } }
 @keyframes fade { from { opacity: 0; } }
-@keyframes dialog-in { from { opacity: 0; transform: translateY(12px) scale(.975); } }
+@keyframes dialog-in { from { opacity: 0; transform: translateY(16px) scale(.966); } 64% { opacity: 1; } }
 @keyframes pop { from { opacity: 0; transform: scale(.97) translateY(3px); } }
-@keyframes sheet { from { transform: translateY(100%); opacity: .85; } }
+@keyframes sheet { from { transform: translateY(100%); opacity: .7; } 55% { opacity: 1; } }
 @keyframes fade-out { to { opacity: 0; } }
 @keyframes pop-out { to { opacity: 0; transform: scale(.98) translateY(5px); } }
 @keyframes sheet-out { to { transform: translateY(100%); } }

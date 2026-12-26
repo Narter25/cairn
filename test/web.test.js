@@ -251,14 +251,61 @@ function cssRules(css, prefix) {
 }
 
 describe('Updated model families and chat appearance', () => {
+  it('renders exactly four original 9px diamonds on every profile, filling only its tier', () => {
+    const result = underBrowserStub(`
+      const { gems } = await load('js/views/models.js');
+      class Tag {
+        constructor(name) { this.name=name; this.children=[]; }
+        setAttribute(k,v) { this[k]=String(v); }
+        append(el) { this.children.push(el); }
+      }
+      globalThis.Node=Tag;
+      document.createElement = name => new Tag(name);
+      document.createElementNS = (_,name) => new Tag(name);
+      return [1,2,3,4].map(tier => gems(tier).children.map(s =>
+        [s.name, s.width, s.height, s.viewBox, s.class, s.children[0].d]));`);
+    for (let tier=1;tier<=4;tier++) {
+      assert.deepEqual(result[tier-1], [1,2,3,4].map(i =>
+        ['svg','9','9','0 0 10 10', i<=tier ? 'on' : 'off', 'M5 .7 9.3 5 5 9.3.7 5Z']));
+    }
+    const css = fs.readFileSync(path.join(WEB,'css/chat.css'),'utf8');
+    assert.match(css,/\.gems svg\.on \{ fill: var\(--accent\); stroke: var\(--accent\);/);
+    assert.match(css,/\.mp-top \.gems \{ gap: 0;/);
+  });
+  it('uses the exact previous model and effort without changing the current family default', () => {
+    const r = underBrowserStub(`
+      const { S, currentModelId, currentEffort, modelLabel, quotaView } = await load('js/state.js');
+      S.models = [{id:'quartz-1.7',family:'quartz',version:'1.7',label:'Quartz 1.7'}];
+      S.previousModels = [{id:'quartz-1.5',family:'quartz',version:'1.5',label:'Quartz 1.5',efforts:['auto','high'],limit:60}];
+      S.user = {settings:{model:'quartz-1.5',effort:'high'}};
+      const id = currentModelId(null);
+      return [id, currentEffort(id), currentModelId({model:'quartz'}), modelLabel('opal-1'),
+        modelLabel(id), quotaView(id).remaining, modelLabel('unknown-internal-name')];`);
+    assert.deepEqual(r,['quartz-1.5','high','quartz-1.7','Opal 1','Quartz 1.5',60,'Cairn']);
+  });
+  it('mirrors live charges and refunds across the current and previous tabs only within a family', () => {
+    const r=underBrowserStub(`
+      const { S, setQuota, quotaView }=await load('js/state.js');
+      const versions=['1.7','1.6','1.5','1'].map(v=>({id:'opal-'+v,family:'opal'}));
+      S.models=[versions[0],{id:'quartz-1.7',family:'quartz'}];
+      S.previousModels=versions.slice(1);
+      setQuota({model:'quartz-1.7',used:2,remaining:58,limit:60});
+      const q={model:'opal-1.5',used:3,remaining:0,limit:3,resetsAt:5000};
+      setQuota(q);
+      const spent=versions.every(m=>S.quota[m.id].model===m.id && quotaView(m.id,4500).blocked);
+      setQuota({...q,model:'opal-1.7',used:2,remaining:1});
+      return [spent,versions.map(m=>quotaView(m.id,4500).remaining),
+        versions.map(m=>quotaView(m.id,5000).remaining),quotaView('quartz-1.7').remaining];`);
+    assert.deepEqual(r,[true,[1,1,1,1],[3,3,3,3],58]);
+  });
   it('follows the same family on a new turn and keeps old message labels intact', () => {
     const r = underBrowserStub(`
       const { S, currentModelId, modelLabel } = await load('js/state.js');
-      S.models = ['quartz', 'topaz', 'opal'].map(family => ({ family, version: '1.6', id: family + '-1.6' }));
-      S.user = { settings: { model: 'opal-1.5' } };
-      return [currentModelId(null), currentModelId({ model: 'topaz-1.5' }), modelLabel('topaz-1.5')];
+      S.models = ['quartz', 'topaz', 'opal'].map(family => ({ family, version: '1.7', id: family + '-1.7' }));
+      S.user = { settings: { model: 'opal-1.6' } };
+      return [currentModelId(null), currentModelId({ model: 'topaz-1.6' }), modelLabel('topaz-1.6')];
     `);
-    assert.deepEqual(r, ['opal-1.6', 'topaz-1.6', 'Topaz 1.5']);
+    assert.deepEqual(r, ['opal-1.7', 'topaz-1.7', 'Topaz 1.6']);
   });
   it('retains the original amber accents and limits the landscape to new chats', () => {
     const css = fs.readFileSync(path.join(WEB, 'css/base.css'), 'utf8');
@@ -1453,5 +1500,66 @@ describe('the Back button', () => {
     assert.equal((code.match(/__cairnBack/g) || []).length, 2, 'the script is the only place the app names the page function');
     assert.ok(code.indexOf('onBackPressed') < code.indexOf('goBackOrLeave()'), 'sanity: the helper is used by the callback');
     assert.equal(/\bfinish\(\)/.test(back), false, 'Back never ends the app');
+  });
+});
+
+describe('Cairn 1.3 client contracts',()=>{
+  const read=rel=>fs.readFileSync(path.join(WEB,rel),'utf8');
+  it('loads the main screens and rejects missing, failed and unfinished attachment parts',()=>{
+    const result=underBrowserStub(`
+      for(const module of ['views/chat','views/shell','views/settings','views/project','markdown','voice']) await load('js/'+module+'.js');
+      const {uploadBlocked}=await load('js/views/composer.js');
+      const good={status:'done',parts:[{id:'one'}]};
+      return [uploadBlocked([]),uploadBlocked([good]),uploadBlocked([good,{status:'error'}]),
+        uploadBlocked([{status:'busy'}]),uploadBlocked([{status:'done',parts:[]}]),uploadBlocked([good],true)];
+    `);
+    assert.deepEqual(result,[false,false,true,true,true,true]);
+  });
+  it('uses optimistic version checking and limits preview privileges',()=>{
+    const source=read('js/views/project.js');
+    assert.match(source,/version:ed\.version,branch:ed\.branch/);
+    assert.match(source,/const SANDBOX = 'allow-scripts allow-pointer-lock'/);
+    assert.match(source,/branch:r\?\.branch/);
+  });
+  it('keeps draft attachment metadata and a lifecycle hook for Android pause',()=>{
+    const source=read('js/views/composer.js');
+    assert.match(source,/persistDraft\(\)/); assert.match(source,/att\.restore\(restored\.parts\)/);
+    assert.match(source,/cairn-pause/);
+    assert.match(read('js/api.js'),/cairn-resume/);
+  });
+});
+
+describe('Generation 1.7 welcome', () => {
+  it('keeps the release scripts in the PWA shell and the one-time film off the install path', () => {
+    const {app,files}=describeShell(WEB);
+    assert.ok(app.includes('/js/views/generation.js') && app.includes('/js/views/models.js'));
+    assert.ok(![...app,...files].some(url=>url.startsWith('/media/cairn-17.')));
+  });
+
+  it('limits the dialog to a visible first start, including concurrent tabs and storage fallback', () => {
+    const src = fs.readFileSync(path.join(WEB,'js/views/generation.js'),'utf8');
+    const init = src.slice(src.indexOf('const key ='),src.indexOf('export function openGeneration(')).replace('export function','function');
+    for (const blocked of [false,true]) {
+      const data = new Map(), pending=[], hidden=[];
+      let opens=0;
+      const nav={locks:{request:(name,fn)=>{pending.push(fn);return Promise.resolve();}}};
+      const doc={hidden:false,cookie:'',addEventListener:(event,fn)=>hidden.push(fn)};
+      const storage={
+        getItem(k){if(blocked) throw Error();return data.get(k);},
+        setItem(k,v){if(blocked) throw Error();data.set(k,v);}
+      };
+      const start = (version='1.3.0', eligible=true) => {
+        const boot = new Function('navigator','document','localStorage','openGeneration',init+'\nreturn introduceGeneration;');
+        boot(nav,doc,storage,()=>opens++)(version,()=>eligible);
+      };
+      const flush=()=>pending.splice(0).forEach(f=>f());
+      start('1.2.0');start('1.3.0',false);flush();
+      assert.equal(opens,0);
+      doc.hidden=true; start();flush();
+      assert.equal(opens,0);
+      doc.hidden=false;start();start();flush();hidden.forEach(f=>f());
+      assert.equal(opens,1);
+      start();flush();assert.equal(opens,1);
+    }
   });
 });

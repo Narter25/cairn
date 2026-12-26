@@ -119,7 +119,17 @@ function report() {
 const anyConfigured = (m) => m.chain.some(e => providerKeys(e.provider).length);
 
 // ───────────── boot ─────────────
+await limits.flushLimits();
+await auth.upgradeSelections17(limits.models, chats.upgradeIndex);
 const recovered = runs.recover();
+if (recovered) await limits.flushLimits();
+async function expire() {
+  chats.expireShares();
+  for (const {id:uid} of auth.allUsers()) for (const c of chats.listChats(uid))
+    if (c.temporary && c.expires <= Date.now()) await chatRoutes.removeChat(uid,c.id);
+}
+await expire();
+setInterval(()=>expire().catch(e=>console.warn(e.message)),60000).unref();
 if (recovered) console.log(`[boot] ${recovered} interrupted run(s) were marked as stopped`);
 
 const handler = (req, res) => { handle(req, res); };

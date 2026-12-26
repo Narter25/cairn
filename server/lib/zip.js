@@ -76,6 +76,7 @@ export function readZip(buf, { maxEntries = 5000, maxTotal = 300 * 1024 * 1024, 
     const flags = buf.readUInt16LE(cd + 8);
     const method = buf.readUInt16LE(cd + 10);
     const csize = buf.readUInt32LE(cd + 20);
+    const checksum=buf.readUInt32LE(cd+16);
     const usize = buf.readUInt32LE(cd + 24);
     const nlen = buf.readUInt16LE(cd + 28);
     const elen = buf.readUInt16LE(cd + 30);
@@ -94,9 +95,11 @@ export function readZip(buf, { maxEntries = 5000, maxTotal = 300 * 1024 * 1024, 
         if (buf.readUInt32LE(lho) !== 0x04034b50) throw new Error('Corrupt ZIP entry');
         const start = lho + 30 + buf.readUInt16LE(lho + 26) + buf.readUInt16LE(lho + 28);
         const data = buf.subarray(start, start + csize);
-        if (method === 0) return Buffer.from(data);
-        if (method === 8) return zlib.inflateRawSync(data, { maxOutputLength: Math.max(usize, 1) + 1024 });
-        throw new Error(`Unsupported compression method ${method}`);
+        if (method!==0 && method!==8) throw new Error(`Unsupported compression method ${method}`);
+        if (data.length!==csize) throw new Error('Truncated ZIP entry');
+        const raw=method===0 ? Buffer.from(data) : zlib.inflateRawSync(data,{maxOutputLength:Math.max(usize,1)});
+        if (raw.length!==usize || crc32(raw)!==checksum) throw new Error('Corrupt ZIP entry');
+        return raw;
       }
     });
   }

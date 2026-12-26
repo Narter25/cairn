@@ -9,23 +9,41 @@ import * as limits from '../lib/limits.js';
 import * as push from '../lib/push.js';
 import * as billing from '../lib/billing.js';
 import * as voice from '../lib/voice.js';
+import { formats } from '../lib/documents.js';
+import { sandboxLanguages } from '../lib/checks.js';
 import { anyEngineConfigured } from '../lib/llm.js';
 import { mailConfigured } from '../lib/mail.js';
 import { ensureRoom } from '../lib/disk.js';
 import { json, send, readJson, readBody, clientIp, rateLimitOrThrow, bad, notFound, mimeFor } from '../lib/http.js';
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 
 /** `access.locked` is true for a model that needs a paid plan this account does not have; `access.plan` names the cheapest plan that opens it. */
-export const publicModels = (user = null) => limits.models.map(m => {
+export const publicModels = (user = null, profiles = limits.models) => profiles.map(m => {
   const family = m.family || m.id;
   const locked = Boolean(user) && !billing.hasAccess(user, family);
   return {
     id: m.id, family, name: m.name, version: m.version, label: limits.displayName(m), tier: m.tier, mohs: m.mohs,
-    tagline: m.tagline, about: m.about, efforts: m.efforts, defaultEffort: m.defaultEffort || 'auto', limit: limits.limitFor(m.id),
+    // Historical "about" copy contains provider-specific release notes.
+    tagline: m.tagline, about: profiles === limits.previousModels ? m.tagline : m.about,
+    efforts: m.efforts, defaultEffort: m.defaultEffort || 'auto', limit: limits.limitFor(m.id),
     vision: m.chain.some(e => e.vision), configured: anyEngineConfigured(m),
     access: { locked, plan: locked ? billing.cheapestPlanFor(family)?.id || null : null }
   };
+});
+
+// The settings UI labels each processing channel by its stable number and public profiles.
+// Keep the original permission IDs so stored allow-lists also work on older clients.
+const channelIds = ['google', 'groq', 'nvidia', 'openrouter', 'mistral', 'deepseek'];
+const catalog = [...limits.models, ...limits.previousModels];
+const channels = [...new Set([...channelIds, ...catalog.flatMap(m => m.chain.map(e => e.provider))])]
+  .map((id, i) => ({ id, number: i + 1,
+    profiles: [...new Set(catalog.filter(m => m.chain.some(e => e.provider === id)).map(m => m.name))]
+  }));
+
+const modelLists = user => ({
+  models: publicModels(user),
+  previousModels: user ? publicModels(user, limits.previousModels) : []
 });
 
 /** Everything the browser needs at start-up. Never contains keys or provider internals. */
@@ -33,12 +51,15 @@ export function appPayload(user) {
   return {
     app: { version: APP_VERSION, assistant: brand.assistant, company: brand.company, tagline: brand.tagline },
     user: user ? auth.publicUser(user) : null,
-    models: publicModels(user),
+    ...modelLists(user),
     billing: user ? billing.publicState(user) : { enabled: false },
     defaultModel: limits.resolveModelId(null),
     windowHours: modelsConfig.windowHours,
     quota: user ? limits.allStatus(user.id) : null,
     features: {
+      channels: user ? channels : [],
+      paidFamilies: billing.enabled() ? billing.paidFamilies() : [],
+      ...(user ? { formats, sandboxLanguages } : {}),
       captcha: cfg.captcha, tts: voice.ttsAvailable(), asr: voice.asrAvailable(), mail: mailConfigured(), registration: cfg.registration, minAge: cfg.minAge,
       maxUploadMb: Math.round(cfg.maxUploadBytes / 1048576), push: true
     },
@@ -49,7 +70,7 @@ export function appPayload(user) {
 export function register(R) {
   R.get('/api/session', (req, res, c) => json(res, 200, appPayload(c.user)), { auth: 'optional' });
   R.get('/api/me', (req, res, c) => json(res, 200, appPayload(c.user)), { unverified: true });
-  R.get('/api/models', (req, res, c) => json(res, 200, { models: publicModels(c.user), billing: billing.publicState(c.user), quota: limits.allStatus(c.user.id) }));
+  R.get('/api/models', (req, res, c) => json(res, 200, { ...modelLists(c.user), billing: billing.publicState(c.user), quota: limits.allStatus(c.user.id) }));
 
   // ── sign up / in / out ──
   R.post('/api/auth/captcha', async (req, res) => {
@@ -75,8 +96,9 @@ export function register(R) {
     json(res, 200, appPayload(u));
   }, { auth: 'none' });
 
-  R.post('/api/auth/logout', (req, res, c) => {
+  R.post('/api/auth/logout', async (req, res, c) => {
     auth.destroySession(c.session.hash);
+    await auth.flushAuth();
     auth.clearSessionCookie(res);
     json(res, 200, { ok: true });
   }, { unverified: true });
@@ -128,7 +150,9 @@ export function register(R) {
     json(res, 200, { ok: true });
   });
   R.patch('/api/me/settings', async (req, res, c) => {
-    json(res, 200, { settings: auth.updateSettings(c.user, await readJson(req, 5_000)) });
+    const settings=auth.updateSettings(c.user,await readJson(req,40000));
+    await auth.flushAuth();
+    json(res,200,{settings});
   }, { unverified: true });
 
   // ── avatar (raw image body) ──
@@ -148,7 +172,7 @@ export function register(R) {
 
   // ── devices ──
   R.get('/api/me/sessions', (req, res, c) => json(res, 200, { sessions: auth.listSessions(c.user.id, c.session.hash) }));
-  R.post('/api/me/sessions/revoke-others', (req, res, c) => { auth.destroyUserSessions(c.user.id, c.session.hash); json(res, 200, { ok: true }); });
+  R.post('/api/me/sessions/revoke-others', async (req, res, c) => { auth.destroyUserSessions(c.user.id, c.session.hash); await auth.flushAuth(); json(res, 200, { ok: true }); });
 
   // ── delete the account and everything in it ──
   R.delete('/api/me', async (req, res, c) => {

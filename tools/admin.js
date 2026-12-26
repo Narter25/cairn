@@ -188,7 +188,7 @@ if (cmd === 'usage') {
     }).join('');
     console.log(pad(u.username, 18) + cells);
   }
-  console.log(dim(`\nФормат: использовано/лимит (часы:минуты до обновления). Окно — ${modelsConfig.windowHours} ч, считается отдельно для каждой модели и аккаунта.`));
+  console.log(dim(`\nИспользовано/лимит (часы:минуты до обновления). Лимит на ${modelsConfig.windowHours} ч общий для всех версий одного семейства в аккаунте.`));
   process.exit(0);
 }
 

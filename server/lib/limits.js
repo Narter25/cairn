@@ -1,22 +1,27 @@
-// Per-account, per-model message quotas. Each (user, model) pair has its own window that opens
-// with the first message and closes after WINDOW_MS (5 hours). When a model's quota is spent,
-// it is blocked in EVERY chat of that account until the window ends. Other models stay usable.
+// Five-hour message windows are shared by all generations of the same family
+// on one account. Routing and message history keep the exact version ID.
 import path from 'node:path';
-import { cfg, modelsConfig, WINDOW_MS } from '../config.js';
+import { cfg, modelsConfig, generationProfiles, WINDOW_MS } from '../config.js';
 import { openDoc } from './store.js';
 import { HttpError } from './http.js';
 
 const doc = openDoc(path.join(cfg.dataDir, 'usage.json'), { u: {} });
 
-// Each entry is one model *version*: id = "<family>-<version>", e.g. "opal-1.6".
-// Every version has its own chain of providers and its own quota. Add a version = add one entry
+// Each entry is one model *version*: id = "<family>-<version>", e.g. "opal-1.7".
+// Every version has its own chain of providers. Add a version = add one entry
 // to config/models.json (see docs/MODELS.md); set "enabled": false to hide it.
 export const models = modelsConfig.models.filter(m => m.enabled !== false);
-export const modelById = (id) => models.find(m => m.id === id) || null;
+// Archive profiles are only selected by exact ID. Never revive a disabled family or
+// replace an operator's own entry, and never change the default for unversioned IDs.
+export const previousModels = generationProfiles.filter(m =>
+  m.enabled !== false && modelsConfig.previousGenerations.includes(m.version) &&
+  models.some(active => active.family === m.family) && !modelsConfig.models.some(active => active.id === m.id));
+const catalog = new Map([...models, ...previousModels].map(m => [m.id, m]));
+export const modelById = (id) => catalog.get(id) || null;
 export const displayName = (m) => `${m.name} ${m.version}`;
 
 const vkey = (v) => String(v).split('.').map(n => n.padStart(4, '0')).join('.');
-/** Map any stored id ("quartz", "quartz-1", "quartz-1.5") to a live model; a bare family name maps to its newest version. */
+/** Map any stored id ("quartz", "quartz-1", "quartz-1.6") to a live model; a bare family name maps to its newest version. */
 export function resolveModelId(id) {
   if (modelById(id)) return id;
   const fam = String(id || '').replace(/-[\d.]+$/, '');
@@ -25,31 +30,67 @@ export function resolveModelId(id) {
   return modelsConfig.defaultModel && modelById(modelsConfig.defaultModel) ? modelsConfig.defaultModel : models[0].id;
 }
 
-// The 1.6 rollout replaces 1.5 in place. Custom deployments with both versions keep separate quotas.
-function predecessor(modelId) {
-  const old = modelId.replace(/-1\.6$/, '-1.5');
-  return old !== modelId && !modelById(old) ? old : null;
+// Keep the newest current ID as the storage key for compatibility with existing
+// accounts. Never resolve an unknown ID to the default family when counting usage.
+const owners = new Map();
+for (const m of models) {
+  const family = m.family || m.id;
+  const prev = owners.get(family);
+  if (!prev || vkey(m.version) > vkey(prev.version)) owners.set(family,m);
 }
+function owner(id) {
+  const family = modelById(id)?.family || String(id).replace(/-\d+(?:\.\d+)*$/, '');
+  return owners.get(family);
+}
+const keyOf = id => owner(id)?.id || id;
 
-function slot(uid, modelId) {
-  const u = (doc.data.u[uid] ||= {});
-  const old = predecessor(modelId);
-  if (old && u[old] && !u[modelId]) {
-    u[modelId] = u[old];
-    delete u[old];
-    doc.save();
-  }
-  const s = (u[modelId] ||= { start: 0, count: 0 });
+// Older builds recorded one window per version. Combine only live windows, even
+// for disabled archives. A charge may occur twice after recovery or an import.
+// Use the last real start, never the upgrade time. This cannot grant extra turns
+// early or extend a single existing window.
+function mergeWindows(a, b) {
+  if (!a) return b;
+  const charges = [...new Set([...(a.charges || []), ...(b.charges || [])])];
+  const untracked = s => Math.max(0, s.count - (s.charges?.length || 0));
+  return { start: Math.max(a.start, b.start), count: untracked(a)+untracked(b)+charges.length,
+    ...(charges.length ? { charges } : {}) };
+}
+const live = (s, now) => s?.count > 0 && s.start > 0 && now - s.start < WINDOW_MS;
+function migrateWindows() {
   const now = Date.now();
-  if (s.start && now - s.start >= WINDOW_MS) { s.start = 0; s.count = 0; }
-  return s;
+  let changed = false;
+  for (const usage of Object.values(doc.data.u)) {
+    for (const [id, old] of Object.entries(usage)) {
+      const key = keyOf(id);
+      if (key === id) continue;
+      const current = usage[key];
+      if (live(old,now)) usage[key] = mergeWindows(live(current,now) ? current : null,old);
+      delete usage[id];
+      changed = true;
+    }
+  }
+  if (changed) doc.save();
+}
+migrateWindows();
+
+function slot(uid, modelId, create = false) {
+  const key = keyOf(modelId);
+  const u = doc.data.u[uid];
+  const existing = u?.[key];
+  if (live(existing,Date.now())) return existing;
+  if (existing) { delete u[key]; doc.save(); }
+  const fresh = { start: 0, count: 0 };
+  if (create) (doc.data.u[uid] ||= {})[key] = fresh;
+  return fresh;
 }
 
 export function limitFor(modelId) {
-  const m = modelById(modelId);
-  for (const id of [modelId, predecessor(modelId)]) {
-    if (!id) continue;
-    const env = Number(process.env[`LIMIT_${id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`]);
+  const m = owner(modelId) || modelById(modelId);
+  const current = m?.id || modelId;
+  // 1.7 deployments may still use the 1.6 variables. Archive-specific overrides
+  // cannot expand the allowance by switching the selected version.
+  for (const id of new Set([current, current.replace(/-1\.7$/, '-1.6')])) {
+    const env = Number(process.env['LIMIT_' + id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')]);
     if (Number.isFinite(env) && env > 0) return env;
   }
   return m?.limit ?? 20;
@@ -65,25 +106,31 @@ export function status(uid, modelId) {
 }
 
 export function allStatus(uid) {
-  return Object.fromEntries(models.map(m => [m.id, status(uid, m.id)]));
+  return Object.fromEntries([...catalog.keys()].map(id => [id, status(uid, id)]));
 }
 
 /** Reserve one message. Throws 429 `limit` when the model's quota is exhausted. */
-export function reserve(uid, modelId) {
-  const s = slot(uid, modelId);
+export function reserve(uid, modelId, charge) {
+  const s = slot(uid, modelId, true);
+  if (charge && s.charges?.includes(charge)) return { model: modelId };
   const limit = limitFor(modelId);
   if (s.count >= limit) {
     throw new HttpError(429, 'limit', 'Message limit for this model is reached', { model: modelId, resetsAt: s.start + WINDOW_MS, limit });
   }
   if (!s.start) s.start = Date.now();
+  if (charge) (s.charges ||= []).push(charge);
   s.count++;
   doc.save();
   return { model: modelId };
 }
 
 /** Give the message back (the request failed before producing anything). */
-export function refund(uid, modelId) {
+export function refund(uid, modelId, charge) {
   const s = slot(uid, modelId);
+  if (charge) {
+    if (!s.charges?.includes(charge)) return;
+    s.charges.splice(s.charges.indexOf(charge),1);
+  }
   if (s.count > 0) s.count--;
   if (s.count === 0) s.start = 0;
   doc.save();
@@ -92,11 +139,9 @@ export function refund(uid, modelId) {
 export function resetUser(uid, modelId = null) {
   if (modelId) {
     const u = doc.data.u[uid] || {};
-    delete u[modelId];
-    const old = predecessor(modelId);
-    if (old) delete u[old];
+    delete u[keyOf(modelId)];
   } else delete doc.data.u[uid];
   doc.save();
 }
 export function dropUser(uid) { delete doc.data.u[uid]; doc.save(); }
-export const flushLimits = () => doc.flush();
+export const flushLimits = () => doc.flush({strict:true});

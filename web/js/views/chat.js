@@ -1,9 +1,9 @@
 // Chat view: message list, live replies over SSE (survives reloads and other tabs), message actions, editing,
 // the project panel next to the conversation and the composer.
-import { h, icon, iconButton, button, openModal, toast, copyText, autosize, rafThrottle, isTouch, onBack } from '../ui.js';
-import { register, t, onLang, fmtDate, fmtClock, fmtDuration, errorText } from '../i18n.js';
+import { h, icon, iconButton, button, openMenu, openModal, saveAs, toast, copyText, autosize, rafThrottle, isTouch, onBack } from '../ui.js';
+import { register, t, getLang, onLang, fmtDate, fmtClock, fmtDuration, errorText } from '../i18n.js';
 import { on, setting, setQuota, upsertChat, navigate, reportError, modelLabel, applyPayload, setBilling, takeProjectIntent } from '../state.js';
-import { api, openRun } from '../api.js';
+import { api, request, openRun } from '../api.js';
 import { logo } from '../logo.js';
 import { MarkdownView, replyToCopyText } from '../markdown.js';
 import { liveDisplay } from '../shared/protocol.js';
@@ -22,10 +22,10 @@ register({
     'chat.stopped': 'Stopped. You can continue the answer from here.', 'chat.cut_off': 'The answer was cut off.', 'chat.try_other': 'Try another model',
     'chat.thinking_s': 'Thinking… {n} s', 'chat.thought_for': 'Thought for {n} s', 'chat.reasoning': 'Reasoning', 'chat.jump': 'Scroll to the latest message',
     'chat.limit_toast': '{model} is used up for now. It resets in {time}.', 'chat.load_failed': 'Couldn’t load this chat',
-    'chat.phase.queued': 'Waiting for a free engine…', 'chat.phase.searching': 'Searching the web…', 'chat.phase.searching_q': 'Searching the web: {query}',
+    'chat.phase.queued': 'Waiting in the queue…', 'chat.phase.searching': 'Searching the web…', 'chat.phase.searching_q': 'Searching the web: {query}',
     'chat.phase.reading': 'Reading sources…', 'chat.phase.preparing': 'Preparing…', 'chat.phase.thinking': 'Thinking…', 'chat.phase.reasoning': 'Thinking…',
     'chat.phase.writing': 'Writing…', 'chat.phase.applying': 'Applying changes…', 'chat.phase.repairing': 'Fixing a failed edit…',
-    'chat.info.model': 'Model', 'chat.info.effort': 'Reasoning effort', 'chat.info.search': 'Web search', 'chat.info.engine': 'Engine', 'chat.info.time': 'Time',
+    'chat.info.model': 'Model', 'chat.info.effort': 'Reasoning effort', 'chat.info.search': 'Web search', 'chat.info.time': 'Time',
     'chat.info.duration': 'Duration', 'chat.info.tokens': 'Tokens', 'chat.info.sources': 'Sources', 'chat.info.reasoning': 'Reasoning text'
   },
   ru: {
@@ -35,19 +35,22 @@ register({
     'chat.stopped': 'Остановлено. Можно продолжить ответ с этого места.', 'chat.cut_off': 'Ответ оборвался.', 'chat.try_other': 'Другая модель',
     'chat.thinking_s': 'Думаю… {n} с', 'chat.thought_for': 'Размышлял {n} с', 'chat.reasoning': 'Рассуждение', 'chat.jump': 'К последнему сообщению',
     'chat.limit_toast': 'Лимит {model} исчерпан. Обновится через {time}.', 'chat.load_failed': 'Не удалось загрузить чат',
-    'chat.phase.queued': 'Ждём свободный движок…', 'chat.phase.searching': 'Ищу в интернете…', 'chat.phase.searching_q': 'Ищу в интернете: {query}',
+    'chat.phase.queued': 'Запрос в очереди…', 'chat.phase.searching': 'Ищу в интернете…', 'chat.phase.searching_q': 'Ищу в интернете: {query}',
     'chat.phase.reading': 'Читаю источники…', 'chat.phase.preparing': 'Готовлюсь…', 'chat.phase.thinking': 'Думаю…', 'chat.phase.reasoning': 'Думаю…',
     'chat.phase.writing': 'Пишу…', 'chat.phase.applying': 'Применяю изменения…', 'chat.phase.repairing': 'Исправляю неудачную правку…',
-    'chat.info.model': 'Модель', 'chat.info.effort': 'Глубина рассуждений', 'chat.info.search': 'Поиск в интернете', 'chat.info.engine': 'Движок', 'chat.info.time': 'Время',
+    'chat.info.model': 'Модель', 'chat.info.effort': 'Глубина рассуждений', 'chat.info.search': 'Поиск в интернете', 'chat.info.time': 'Время',
     'chat.info.duration': 'Длительность', 'chat.info.tokens': 'Токены', 'chat.info.sources': 'Источники', 'chat.info.reasoning': 'Ход рассуждений'
   }
 });
 
+const tr=(ru,en)=>getLang()==='ru'?ru:en;
 const PHASES = ['queued', 'searching', 'reading', 'preparing', 'thinking', 'reasoning', 'writing', 'applying', 'repairing'];
-const phaseLabel = (phase, query) => (phase === 'searching' && query ? t('chat.phase.searching_q', { query }) : t(`chat.phase.${PHASES.includes(phase) ? phase : 'thinking'}`));
+const phaseLabel = (phase, query) => phase==='testing' ? tr('Проверяю код…','Checking code…') : (phase === 'searching' && query ? t('chat.phase.searching_q', { query }) : t(`chat.phase.${PHASES.includes(phase) ? phase : 'thinking'}`));
 const timeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return undefined; } };
-const vmFromMsg = (m) => ({ status: m.status || 'done', text: m.text || '', phase: 'done', reasoning: m.reasoning || '', reasoningMs: m.reasoningMs || 0, sources: m.sources || [], error: m.error || null, truncated: !!m.truncated });
-const sendBody = (p) => ({ text: p.text, attachments: p.attachments || [], model: p.model, effort: p.effort, voice: !!p.voice, tz: timeZone(), autoSearch: setting('autoSearch') !== false });
+const stages=m=>[...(m.stages || []).map(x=>phaseLabel(x.phase)).filter((s,i,a)=>i===0||s!==a[i-1]),
+  ...(m.checks || []).map(c=>`${c.ok===false?'×':c.ok?'✓':'–'} ${c.name} · ${c.kind} ${c.reason || ''}`)].join('\n');
+const vmFromMsg = (m) => ({ route:m.route,status: m.status || 'done', text: m.text || '', phase: 'done', reasoning: stages(m), reasoningMs: m.reasoningMs || 0, sources: m.sources || [], error: m.error || null, truncated: !!m.truncated });
+const sendBody = (p) => ({ requestId:p.requestId,text: p.text, attachments: p.attachments || [], model: p.model, effort: p.effort, voice: !!p.voice, tz: timeZone(), autoSearch: setting('autoSearch') !== false });
 
 /** Explains why a message could not be sent (a spent model gets the reset time). */
 function notifySendError(e) {
@@ -75,7 +78,12 @@ export async function startNewChat(p = {}) {
     const sent = await api.post(`/api/chats/${created.id}/messages`, sendBody(p));
     if (sent?.quota) setQuota(sent.quota);
   } catch (e) {
-    if (created) api.del(`/api/chats/${created.id}`).catch(() => {});
+    if (created) {
+      // A lost acknowledgement must never delete an accepted turn.
+      const current=await api.get(`/api/chats/${created.id}`).catch(()=>null);
+      if (current?.messages?.length) { navigate(`/c/${created.id}`); return; }
+      if (current && !current.run && e.status>=400 && e.status<500) await api.del(`/api/chats/${created.id}`).catch(()=>{});
+    }
     notifySendError(e);
     throw e;
   }
@@ -83,6 +91,12 @@ export async function startNewChat(p = {}) {
 }
 
 export function mountChat(slot, chatId) {
+  let branches=[],branch='main';
+  function dirtyProject() {
+    if (!panel?.dirty()) return false;
+    toast(tr('Сохраните изменения файла или отмените их в редакторе.','Save or discard the draft in the file editor first.'));
+    return true;
+  }
   let chat = null; let messages = []; let run = null; let panel = null; let projectCount = 0;
   let sending = false; let destroyed = false; let stick = true; let loadSeq = 0; let smoothUntil = 0;
   let wantPreview = takeProjectIntent(chatId);      // "Open" on the Artifacts screen: show the project preview as soon as the chat is loaded
@@ -103,6 +117,15 @@ export function mountChat(slot, chatId) {
 
   const projLabel = h('span', { class: 'lbl' });
   const projBadge = h('span', { class: 'badge' });
+  const branchBtn=button('',{variant:'sm',onclick:()=>openMenu(branchBtn,branches.map(b=>({
+    label:`${b.label} · ${b.count}`,onClick:async()=>{
+      if (run || sending || dirtyProject()) return;
+      try {
+        await api.post(`/api/chats/${chatId}/branches/${b.id}`);
+        panel?.destroy(); panel=null; root.dataset.panel='closed'; await loadChat();
+      } catch(e) { reportError(e); }
+    }
+  })))});
   const projBtn = h('button', { type: 'button', class: 'btn sm proj-btn', onclick: () => togglePanel() }, icon('layers', { size: 16 }), projLabel, projBadge);
 
   // ───── scrolling: follow the reply only while the reader is at the bottom ─────
@@ -206,15 +229,16 @@ export function mountChat(slot, chatId) {
       h('summary', { onclick: () => { userToggled = true; } }, icon('bulb', { size: 15 }), thinkLabel, icon('chevron-down', { size: 14, cls: 'think-chev' })), thinkBody);
     const body = h('div', { class: 'a-text' });
     const md = new MarkdownView(body, { sources: [], marker: (mk) => markerCard({ ...mk, chatId }) });
+    const delivery=h('small',{class:'route-notice',hidden:true});
     const sourcesEl = h('div', { class: 'a-sources', hidden: true });
     const errEl = h('div', { class: 'a-error', hidden: true });
     const actions = h('div', { class: 'msg-actions a-actions', hidden: true });
-    const el = h('article', { class: 'msg assistant', dataset: { id: first.id, status: first.status } }, status, think, body, sourcesEl, errEl, actions);
+    const el = h('article', { class: 'msg assistant', dataset: { id: first.id, status: first.status } }, status, think, body, delivery, sourcesEl, errEl, actions);
 
     function paintThink(thinking) {
       const ms = thinking ? Date.now() - (vm.startedAt || Date.now()) : (vm.reasoningMs || (vm.textStartedAt && vm.startedAt ? vm.textStartedAt - vm.startedAt : 0));
       const s = Math.max(1, Math.round(ms / 1000));
-      thinkLabel.textContent = thinking ? t('chat.thinking_s', { n: s }) : ms ? t('chat.thought_for', { n: s }) : t('chat.reasoning');
+      thinkLabel.textContent=tr('Этапы работы','Work stages')+(ms?' · '+s+tr(' с',' s'):'');
     }
     function paintSources(list) {
       const items = (list || []).filter(s => /^https?:\/\//i.test(s.url || ''));
@@ -222,7 +246,7 @@ export function mountChat(slot, chatId) {
       if (key === lastSources) return;
       lastSources = key;
       sourcesEl.hidden = !items.length;
-      sourcesEl.replaceChildren(...items.map(s => h('a', { class: 'src-chip', href: s.url, target: '_blank', rel: 'noopener noreferrer', title: s.title || s.url },
+      sourcesEl.replaceChildren(...items.map(s => h('a', { class: 'src-chip', href: s.url, target: '_blank', rel: 'noopener noreferrer', title:[s.title || s.url,s.access,s.excerpt].filter(Boolean).join('\n') },
         h('span', { class: 'n' }, s.n), h('span', { class: 'd' }, s.domain || s.url))));
     }
     function paintError() {
@@ -249,7 +273,27 @@ export function mountChat(slot, chatId) {
       const speaking = speakingId() === msg.id;
       const copyBtn = act('copy', t('common.copy'), () => doCopy(copyBtn, replyToCopyText(msg.text)));
       speakBtn = act(speaking ? 'stop' : 'volume', t(speaking ? 'chat.stop_reading' : 'chat.read_aloud'), () => speak({ id: msg.id, text: msg.text }), speaking ? 'active' : '');
-      actions.replaceChildren(...[hasText && copyBtn, hasText && speakBtn, isLast && !run && !sending && act('refresh', t('chat.regenerate'), () => regenerate()), act('info', t('chat.info'), () => showInfo(msg))].filter(Boolean));
+      const exportBtn=act('download',tr('Сохранить документ','Save document'),async()=>{
+        try {
+          const {formats}=await api.get('/api/capabilities');
+          if (!formats.length) return toast(tr('Нет модулей экспорта на сервере','No document renderers installed'));
+          const choices=[];
+          for (const format of formats) {
+            const sources=messages.flatMap(m=>m.attachments || []).filter(a=>a.name?.toLowerCase().endsWith('.'+format));
+            for (const file of [null,...sources.slice(-3)]) choices.push({
+              label:file ? '+ '+file.name : format.toUpperCase(),
+              onClick:async()=>{
+                try {
+                  const res=await request('POST','/api/documents',{body:{format,body:replyToCopyText(msg.text),fileId:file?.id},raw:true});
+                  saveAs(await res.blob(),'Cairn.'+format);
+                } catch(e) { reportError(e); }
+              }
+            });
+          }
+          openMenu(exportBtn,choices);
+        } catch(e) { reportError(e); }
+      });
+      actions.replaceChildren(...[hasText && exportBtn,hasText && copyBtn, hasText && speakBtn, isLast && !run && !sending && act('refresh', t('chat.regenerate'), () => regenerate()), act('info', t('chat.info'), () => showInfo(msg))].filter(Boolean));
     }
     function renderBody() {
       if (selected(body) || selected(thinkBody)) { pending.add(renderBody); return; }
@@ -277,6 +321,14 @@ export function mountChat(slot, chatId) {
       status.hidden = !showStatus;
       if (showStatus) statusText.textContent = phaseLabel(vm.phase, vm.query);
       renderBody();
+      const route=vm.route;
+      const labels=[];
+      if (route?.fallback || route?.reduced || route?.capped)
+        labels.push([route.fallback?tr('Резервный маршрут','Backup route'):route.reduced?tr('Сниженная глубина','Reduced effort'):tr('Лимит ответа','Output limit'),route.maxTokens].filter(Boolean).join(' · '));
+      for (const c of route?.budget?.coverage || []) if (c.textFiles)
+        labels.push(`${c.name} · ${tr('в индексе','indexed')} ${c.textFiles} · ${tr('передано файлов','files supplied')} ${c.supplied.length} · ${tr('пропущено','skipped')} ${c.skipped}`);
+      delivery.hidden=!labels.length;
+      delivery.textContent=labels.join(' · ');
       paintSources(vm.sources);
       paintError();
       actions.hidden = running;
@@ -322,7 +374,7 @@ export function mountChat(slot, chatId) {
 
   // ───── live run ─────
   const vmFromRun = () => ({
-    status: 'running', text: liveDisplay(run.base, run.raw, { projectMode: run.projectMode }), phase: run.phase, query: run.query, reasoning: run.reasoning,
+    route:run.route,status: 'running', text: liveDisplay(run.base, run.raw, { projectMode: run.projectMode }), phase: run.phase, query: run.query, reasoning: run.reasoning,
     reasoningMs: run.reasoningMs, startedAt: run.startedAt, textStartedAt: run.textStartedAt, sources: run.sources
   });
   const paint = rafThrottle(() => { if (!run) return; views.get(run.msgId)?.update(vmFromRun()); follow(); });
@@ -336,15 +388,15 @@ export function mountChat(slot, chatId) {
     const live = (fn) => (d) => { if (run === r) { fn(d || {}); paint(); } };
     r.handle = openRun(runId, {
       snapshot: live((d) => {
-        Object.assign(r, { msgId: d.msgId || r.msgId, base: d.base || '', raw: d.raw || '', reasoning: d.reasoning || '', reasoningMs: d.reasoningMs || 0, sources: d.sources || [], query: d.query || '', projectMode: !!d.projectMode, startedAt: d.startedAt || r.startedAt });
+        Object.assign(r, { msgId: d.msgId || r.msgId, base: d.base || '', raw: d.raw || '', reasoning: stages(d),route:d.route, reasoningMs: d.reasoningMs || 0, sources: d.sources || [], query: d.query || '', projectMode: !!d.projectMode, startedAt: d.startedAt || r.startedAt });
         if (d.phase) r.phase = d.phase;
         if (r.raw && !r.textStartedAt) r.textStartedAt = Date.now();
       }),
       plan: live((d) => { r.projectMode = !!d.projectMode; }),
-      phase: live((d) => { r.phase = d.phase; }),
+      phase: live((d) => { r.phase=d.phase; r.reasoning=[r.reasoning,phaseLabel(d.phase)].filter(Boolean).join('\n'); }),
+      route:live(d=>{r.route=d;}),
       status: live((d) => { if (d.query) r.query = d.query; if (d.phase) r.phase = d.phase; }),
       sources: live((d) => { r.sources = d.items || []; if (d.query) r.query = d.query; }),
-      reasoning: live((d) => { r.reasoning += d.d || ''; }),
       text: live((d) => { if (!r.textStartedAt) r.textStartedAt = Date.now(); r.raw += d.d || ''; }),
       pass: live((d) => { r.base = d.base || ''; r.raw = ''; }),
       done: (d) => finish(r, d),
@@ -374,7 +426,7 @@ export function mountChat(slot, chatId) {
     try {
       const r = await api.get(`/api/chats/${chatId}`);
       if (destroyed || seq !== loadSeq) return;
-      chat = r.chat; messages = r.messages || [];
+      chat=r.chat; branch=r.branch || 'main'; branches=r.branches || []; messages=r.messages || [];
       detachRun();
       renderAll(); scrollToBottom(false);
       upsertChat(r.chat);
@@ -430,7 +482,9 @@ export function mountChat(slot, chatId) {
     const open = !!panel?.isOpen();
     projLabel.textContent = t('chat.project'); projBadge.textContent = String(projectCount);
     projBtn.classList.toggle('active', open); projBtn.setAttribute('aria-pressed', String(open)); projBtn.title = t('chat.project');
-    shell.setTopbar({ title: null, actions: projectCount > 0 || panel ? [projBtn] : [], chatId });
+    branchBtn.textContent=tr('Ветки','Branches')+' '+(branches.length+1);
+    branchBtn.disabled=!!run;
+    shell.setTopbar({title:null,actions:[branches.length?branchBtn:null,projectCount>0 || panel ? projBtn : null].filter(Boolean),chatId});
   }
 
   // ───── sending, stopping, editing ─────
@@ -439,13 +493,16 @@ export function mountChat(slot, chatId) {
     notifySendError(e);
   }
   async function send(p) {
+    if (dirtyProject()) throw new Error('Pending file edits');
     sending = true; refreshChrome();
     try {
-      const r = await api.post(`/api/chats/${chatId}/messages`, sendBody(p));
+      const r = await api.post(`/api/chats/${chatId}/messages`,{...sendBody(p),branch});
       if (destroyed) return;
+      if (r.replay) { await loadChat(); return; }
       addMessage(r.userMessage); addMessage(r.assistant);
       if (r.quota) setQuota(r.quota);
       if (r.chat) { chat = { ...chat, ...r.chat }; upsertChat(r.chat); }
+      if (r.branches) { branch=r.branch || 'main'; branches=r.branches; syncTopbar(); if (branches.length) refreshProject(); }
       attachRun(r.runId, r.assistant.id);
       scrollToBottom(false);
     } catch (e) { sendError(e); throw e; }
@@ -456,16 +513,18 @@ export function mountChat(slot, chatId) {
     try { await api.post(`/api/runs/${run.id}/stop`); } catch (e) { reportError(e); }
   }
   async function regenerate() {
+    if (dirtyProject()) return;
     if (run || sending) return;
     sending = true;
     try {
       const { model, effort } = composer.selection();
-      const r = await api.post(`/api/chats/${chatId}/regenerate`, { model, effort });
+      const r = await api.post(`/api/chats/${chatId}/regenerate`, { model,effort,branch });
       const idx = messages.map(m => m.role).lastIndexOf('assistant');
       const oldId = messages[idx]?.id;
       if (idx >= 0) messages[idx] = r.assistant; else messages.push(r.assistant);
       replaceView(oldId, r.assistant);
       if (r.chat) { chat = { ...chat, ...r.chat }; upsertChat(r.chat); }
+      if (r.branches) { branch=r.branch || 'main'; branches=r.branches; syncTopbar(); if (branches.length) refreshProject(); }
       attachRun(r.runId, r.assistant.id);
       scrollToBottom(false);
     } catch (e) { sendError(e); }
@@ -480,6 +539,7 @@ export function mountChat(slot, chatId) {
       if (idx >= 0) messages[idx] = r.assistant;
       const v = views.get(r.assistant.id);
       if (v) { v.setMsg(r.assistant); v.update(vmFromMsg(r.assistant)); }
+      if (r.branches) { branch=r.branch || 'main'; branches=r.branches; syncTopbar(); if (branches.length) refreshProject(); }
       attachRun(r.runId, r.assistant.id);
       scrollToBottom(false);
     } catch (e) { sendError(e); }
@@ -508,15 +568,17 @@ export function mountChat(slot, chatId) {
     ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
   }
   async function editMessage(m, text) {
+    if (dirtyProject()) return;
     sending = true;
     try {
       const { model, effort } = composer.selection();
-      const r = await api.post(`/api/chats/${chatId}/messages/${m.id}/edit`, { text, attachments: (m.attachments || []).map(a => a.id), model, effort });
+      const r = await api.post(`/api/chats/${chatId}/messages/${m.id}/edit`, { branch,text, attachments: (m.attachments || []).map(a => a.id), model, effort });
       const i = messages.findIndex(x => x.id === m.id);
       messages = [...messages.slice(0, Math.max(0, i)), r.userMessage, r.assistant];
       renderAll(); scrollToBottom(false);
       if (r.quota) setQuota(r.quota);
       if (r.chat) { chat = { ...chat, ...r.chat }; upsertChat(r.chat); }
+      if (r.branches) { branch=r.branch || 'main'; branches=r.branches; syncTopbar(); if (branches.length) refreshProject(); }
       attachRun(r.runId, r.assistant.id);
       refreshProject();                              // the project was rolled back to the state before this message
     } catch (e) { sendError(e); }
@@ -529,14 +591,16 @@ export function mountChat(slot, chatId) {
     add(t('chat.info.model'), m.model ? modelLabel(m.model) : '');
     add(t('chat.info.effort'), m.effort ? t(`models.effort.${m.effort}`) : '');
     add(t('chat.info.search'), m.search ? [m.search.mode, m.search.reason].filter(Boolean).join(' — ') : '');
-    add(t('chat.info.engine'), m.route?.label || m.route?.model);
     add(t('chat.info.time'), m.at ? `${fmtDate(m.at)} ${fmtClock(m.at)}` : '');
     add(t('chat.info.duration'), m.ms ? fmtDuration(m.ms) : '');
     if (m.usage) add(t('chat.info.tokens'), Object.entries(m.usage).filter(([, v]) => typeof v === 'number').map(([k, v]) => `${k} ${v}`).join(' · '));
+    for (const c of m.route?.budget?.coverage || []) add(c.name+' · '+c.method,`${c.excerpts}/${c.indexed} · ${c.supplied.join(', ')}`);
+    for (const s of m.sources||[]) add('['+s.n+'] '+s.domain,s.excerpt);
+    for (const test of m.checks || []) add(test.name+' · '+test.kind,test.output || test.reason || (test.ok?'✓':'×'));
     if (m.sources?.length) add(t('chat.info.sources'), String(m.sources.length));
     openModal({
       title: t('chat.info'), size: 'narrow',
-      content: h('div', { class: 'info' }, rows, m.reasoning ? h('details', { class: 'info-think' }, h('summary', null, t('chat.info.reasoning')), h('pre', null, m.reasoning)) : null)
+      content: h('div', { class: 'info' }, rows, stages(m) ? h('details', { class: 'info-think' }, h('summary', null, tr('Этапы работы','Work stages')), h('pre', null, stages(m))) : null)
     });
   }
 
@@ -557,6 +621,7 @@ export function mountChat(slot, chatId) {
   loadChat();
 
   return {
+    openModels: composer.openModels,
     destroy() {
       destroyed = true; detachRun(); ro.disconnect(); selectionDialog?.close();
       offs.forEach(f => f());

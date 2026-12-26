@@ -23,7 +23,8 @@ export const S = {
   app: { version: '', assistant: 'Cairn', company: 'Fieldstone Labs', tagline: '' },
   user: null,                 // public user (see docs/API.md) or null when signed out
   models: [],                 // [{ id, family, name, version, label, tier, mohs, tagline, about, efforts, defaultEffort, limit, vision, configured }]
-  defaultModel: 'quartz-1.6',
+  previousModels: [],
+  defaultModel: 'quartz-1.7',
   windowHours: 5,
   quota: {},                  // modelId → { model, limit, used, remaining, resetsAt, windowMs }
   features: { tts: false, asr: false, mail: false, registration: true, minAge: 13, maxUploadMb: 25, push: true },
@@ -41,7 +42,7 @@ export const S = {
 
 export const DEFAULT_SETTINGS = {
   lang: 'en', theme: 'auto', glass: true, chatBackground: true, voiceId: null, voiceName: null, voiceSpeed: 1, notifyPush: true, notifySound: true,
-  model: 'quartz-1.6', effort: 'auto', autoSearch: true, perf: 'auto', voiceAutoSend: true, enterSends: 'auto', replyFont: 'serif'
+  model: 'quartz-1.7', effort: 'auto', autoSearch: true, perf: 'auto', voiceAutoSend: true, enterSends: 'auto', replyFont: 'serif'
 };
 
 export const settings = () => ({ ...DEFAULT_SETTINGS, ...(S.user?.settings || {}) });
@@ -118,7 +119,7 @@ export function watchFramerate() {
 export function applyPayload(p) {
   if (p.app) S.app = { ...S.app, ...p.app };
   if ('user' in p) S.user = p.user;
-  if (p.models) S.models = p.models;
+  if (p.models) { S.models = p.models; S.previousModels = p.previousModels || []; }
   if (p.defaultModel) S.defaultModel = p.defaultModel;
   if (p.windowHours) S.windowHours = p.windowHours;
   if (p.quota !== undefined) S.quota = p.quota || {};
@@ -132,7 +133,7 @@ export function setBilling(b) { S.billing = b?.enabled ? b : { enabled: false };
 /** Responses shaped { user } (profile, avatar, e-mail confirmation). */
 export function mergeUser(user) { S.user = user; applyAppearance(); emit('user', S.user); }
 
-let saveTimer = 0; let pendingSettings = {}; let saving = null;
+let saveTimer=0, pendingSettings={}, waiters=[], saveChain=Promise.resolve();
 /** Optimistic: the change is visible at once, saved after a short pause. Returns a promise for the save. */
 export function updateSettings(patch) {
   if (S.user) S.user = { ...S.user, settings: { ...settings(), ...patch } };
@@ -142,22 +143,27 @@ export function updateSettings(patch) {
   if (!S.user) return Promise.resolve();
   pendingSettings = { ...pendingSettings, ...patch };
   clearTimeout(saveTimer);
-  saving = new Promise((resolve) => {
-    saveTimer = setTimeout(async () => {
-      const body = pendingSettings; pendingSettings = {};
-      try { const r = await api.patch('/api/me/settings', body); if (S.user) S.user = { ...S.user, settings: r.settings }; }
-      catch (e) { reportError(e); try { applyPayload(await api.get('/api/me')); } catch { /* ignore */ } }
-      resolve();
-    }, 250);
-  });
-  return saving;
+  const uid=S.user.id;
+  const result=new Promise(resolve=>waiters.push(resolve));
+  saveTimer=setTimeout(()=>{
+    const body=pendingSettings, group=waiters;
+    pendingSettings={}; waiters=[];
+    saveChain=saveChain.then(async()=>{
+      if (S.user?.id!==uid) return;
+      try {
+        const r=await api.patch('/api/me/settings',body);
+        if (S.user?.id===uid && !Object.keys(pendingSettings).length) S.user={...S.user,settings:{...S.user.settings,...r.settings}};
+      } catch(e) { if (S.user?.id===uid) reportError(e); }
+    }).finally(()=>group.forEach(fn=>fn()));
+  },250);
+  return result;
 }
 
 // ───────────── models and quota ─────────────
-export const modelById = (id) => S.models.find(m => m.id === id) || null;
+export const modelById = (id) => S.models.find(m => m.id === id) || S.previousModels.find(m => m.id === id) || null;
 export function modelLabel(id) {
-  const old = /^(opal|quartz|topaz|sapphire)-1\.5$/.exec(id);
-  return modelById(id)?.label || (old ? old[1][0].toUpperCase() + old[1].slice(1) + ' 1.5' : id || '');
+  const old = /^(opal|quartz|topaz|sapphire)-(1(?:\.[567])?)$/.exec(id);
+  return modelById(id)?.label || (old ? old[1][0].toUpperCase() + old[1].slice(1) + ' ' + old[2] : id ? 'Cairn' : '');
 }
 /** A model that needs a paid plan this account has not got (always false while the server has no payment bot). */
 export const modelLocked = (m) => Boolean(m && S.billing?.enabled && S.billing.locked?.[m.family || m.id]);
@@ -165,7 +171,12 @@ export const modelLocked = (m) => Boolean(m && S.billing?.enabled && S.billing.l
 export const planForFamily = (family) => (S.billing?.plans || []).filter(p => p.unlocks.includes(family)).sort((a, b) => a.prices.month - b.prices.month)[0] || null;
 export function setQuota(q) {
   if (!q || !q.model) return;
-  S.quota = { ...S.quota, [q.model]: q };
+  const family = modelById(q.model)?.family;
+  const quota = { ...S.quota, [q.model]: q };
+  if (family) for (const m of [...S.models, ...S.previousModels]) {
+    if (m.family === family) quota[m.id] = { ...q, model: m.id };
+  }
+  S.quota = quota;
   emit('quota', S.quota);
 }
 /** What the UI shows for a model: handles a window that has already ended (the server refreshes lazily). */
@@ -286,6 +297,12 @@ function afterSignIn() {
 /** The address was confirmed (the code was accepted): the account is unlocked, so open the app. */
 export function emailConfirmed(user) { S.codeMail = null; mergeUser(user); afterSignIn(); }
 function afterSignOut(expired = false) {
+  clearTimeout(saveTimer); pendingSettings={}; waiters.splice(0).forEach(fn=>fn());
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith('cairn.draft.')) localStorage.removeItem(key);
+    delete window.__cairnEarly;
+    navigator.serviceWorker?.getRegistration()?.then(reg=>reg?.getNotifications?.()).then(items=>items?.forEach(n=>n.close())).catch(()=>{});
+  } catch { /* storage disabled */ }
   live = false; S.codeMail = null;
   streamHandle?.close(); streamHandle = null;
   stopPresence();
@@ -320,7 +337,9 @@ export async function signUp({ username, password, email, birth, captcha }) {
   afterSignIn();
 }
 export async function signOut() {
-  try { await api.post('/api/auth/logout'); } catch { /* the cookie may already be gone */ }
+  try { await (await import('./notify.js')).disablePush(); } catch { /* push not supported */ }
+  try { await api.post('/api/auth/logout'); }
+  catch(e) { if (e.status!==401) { reportError(e); return; } }
   S.user = null;
   applyAppearance();
   afterSignOut(false);

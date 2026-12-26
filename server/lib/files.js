@@ -1,3 +1,4 @@
+import {chunks,retrieve} from './retrieval.js';
 // Uploads: storage, type detection and text extraction (code, text, PDF, Office, OpenDocument, EPUB, ZIP, audio).
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -10,14 +11,14 @@ import { vault } from './vault.js';
 import { cfg } from '../config.js';
 import { readZip } from './zip.js';
 import { decodeText, stripHtml } from './text.js';
-import { rid } from './store.js';
+import { rid,writeFileAtomic } from './store.js';
 import { HttpError, bad } from './http.js';
 import { ensureRoom, noteWrite } from './disk.js';
 import { isTextBuffer } from './project.js';
 import * as voice from './voice.js';
 
 const have = (cmd, args = ['-v']) => { const r = spawnSync(cmd, args, { stdio: 'ignore' }); return !r.error; };
-export const tools = { pdftotext: have('pdftotext'), pdftoppm: have('pdftoppm') };
+export const tools = { ocr:process.env.CAIRN_OCR==='1' && have('tesseract',['--version']), pdftotext: have('pdftotext'), pdftoppm: have('pdftoppm') };
 
 export const MAX_TEXT = 600_000;
 const dirOf = (uid) => path.join(cfg.dataDir, 'uploads', uid);
@@ -101,7 +102,7 @@ function docxText(zip) {
 }
 
 function colIndex(ref) { let n = 0; for (const ch of /^[A-Z]+/.exec(ref)?.[0] || 'A') n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; }
-function xlsxText(zip) {
+export function xlsxText(zip) {
   const shared = [];
   const ss = entryText(zip, 'xl/sharedStrings.xml');
   if (ss) for (const m of ss.matchAll(/<si>([\s\S]*?)<\/si>/g)) shared.push([...m[1].matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(x => ent(x[1])).join(''));
@@ -129,10 +130,8 @@ function xlsxText(zip) {
         else if (t === 'inlineStr') val = [...body.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(x => ent(x[1])).join('');
         else if (v != null) val = ent(v);
         const f = /<f[^>]*>([\s\S]*?)<\/f>/.exec(body)?.[1];
-        if (f && val !== '') val = `${val} (=${ent(f)})`;
-        const ci = ref ? Math.min(colIndex(ref), 60) : cells.length;
-        while (cells.length < ci) cells.push('');
-        cells[ci] = val.replace(/[\t\n]+/g, ' ');
+        if (f) val = `=${ent(f)}${val!==''?' (cached '+val+')':''}`;
+        if (val!=='') cells.push(`${ref || '?'}: ${val.replace(/[\t\n]+/g,' ')}`);
       }
       if (cells.some(Boolean)) out.push(cells.join('\t'));
     }
@@ -219,14 +218,14 @@ async function pdfExtract(buf) {
   if (tools.pdftotext) {
     try {
       const stdout = await poppler('pdftotext', ['-layout', '-enc', 'UTF-8', '-', '-'], buf);
-      text = stdout.toString('utf8'); how = 'pdftotext';
+      text = stdout.toString('utf8').split('\f').map((p,i)=>p.trim()?`[Page ${i+1}]\n${p}`:'').join('\n\n'); how = 'pdftotext';
     } catch { /* fall back */ }
   }
   if (!text.trim()) { try { text = pdfFallback(buf); } catch { text = ''; } }
   return { text: text.replace(/\f/g, '\n\n').replace(/[ \t]+\n/g, '\n').replace(/\n{4,}/g, '\n\n\n'), how };
 }
 
-async function pdfPages(uid, id, buf, maxPages = 5) {
+async function pdfPages(uid, id, buf, maxPages = 12) {
   const names = [];
   if (!tools.pdftoppm) return names;
   for (let n = 1; n <= maxPages; n++) {
@@ -243,24 +242,36 @@ async function pdfPages(uid, id, buf, maxPages = 5) {
 
 // ───────────── archives ─────────────
 const ARCHIVE_SKIP = /(^|\/)(node_modules|\.git|__pycache__|\.venv|venv|dist|build|\.next|\.idea|__MACOSX)(\/|$)|\.DS_Store$|package-lock\.json$|yarn\.lock$|pnpm-lock\.yaml$/;
-function archiveText(buf, name) {
-  const entries = readZip(buf).filter(e => !e.isDir && !ARCHIVE_SKIP.test(e.path));
-  const out = [`Archive ${name}: ${entries.length} files`];
-  out.push('Files:\n' + entries.slice(0, 400).map(e => `  ${e.path} (${e.size} B)`).join('\n') + (entries.length > 400 ? `\n  … and ${entries.length - 400} more` : ''));
-  let budget = 450_000;
-  let textFiles = 0;
+export function archiveText(buf, name) {
+  const entries=readZip(buf).filter(e=>!e.isDir);
+  const index=[], dependencies=[], names=[];
+  let left=16_000_000, textFiles=0,binary=0,skipped=0;
   for (const e of entries) {
-    if (budget <= 0) { out.push('… (remaining files not shown; ask about a file by name)'); break; }
-    if (e.size > 250_000 || e.size === 0 || e.encrypted) continue;
+    if (e.size>3_000_000 || e.encrypted || e.size>left || index.length>12000) { skipped++; continue; }
     let data;
-    try { data = e.read(); } catch { continue; }
-    if (!isTextBuffer(data, e.path)) continue;
-    textFiles++;
-    const t = decodeText(data).replace(/\r\n/g, '\n');
-    out.push(`\n=== ${e.path} ===\n${t}`);
-    budget -= t.length;
+    try { data=e.read(); } catch { skipped++; continue; }
+    if (!isTextBuffer(data,e.path)) { binary++; continue; }
+    const t=decodeText(data).replace(/\r\n/g,'\n');
+    const file=e.path.replace(/[\r\n]/g,' ').slice(0,400);
+    left-=e.size;
+    names.push(file); textFiles++;
+    const imports=[...new Set(Array.from(t.matchAll(/(?:\bfrom\s+|\bimport\s+|\brequire\(\s*|\bimport\(\s*)['"]([^'"\n]{1,200})['"]/g),m=>m[1]))].slice(0,30);
+    if (imports.length) dependencies.push(`${file} → ${imports.join(', ')}`);
+    index.push(...chunks(file,t || ' '));
   }
-  return { text: out.join('\n'), textFiles };
+  const coverage={entries:entries.length,textFiles,binary,skipped,chunks:index.length};
+  const overview=`Archive ${name}: ${textFiles} text, ${binary} binary, ${skipped} skipped\n${names.join('\n')}\nDependencies\n${dependencies.join('\n')}`;
+  return {text:overview.slice(0,MAX_TEXT),textFiles,index,coverage};
+}
+
+export async function retrieveFile(uid,meta,query,limit,semantic) {
+  const items=JSON.parse((await vault().read(binPath(uid,meta.id)+'.rag')).toString());
+  return retrieve(items,query,limit,semantic);
+}
+async function ocr(buf) {
+  if (!tools.ocr) return '';
+  try { return (await poppler('tesseract',['stdin','stdout','-l',process.env.CAIRN_OCR_LANG || 'eng'],buf)).toString().trim(); }
+  catch { return ''; }
 }
 
 // ───────────── ingest ─────────────
@@ -275,6 +286,7 @@ async function dirSize(uid) {
 const USER_QUOTA = (Number(process.env.MAX_USER_STORAGE_MB) || 1500) * 1024 * 1024;
 
 export async function saveUpload(uid, req, { name, mime, transcribe = false, lang = '', group = '', at = null, label = '' }) {
+  vault();
   const declared = Number(req.headers['content-length'] || 0);
   if (declared > cfg.maxUploadBytes) throw new HttpError(413, 'too_large', `File is larger than ${Math.round(cfg.maxUploadBytes / 1048576)} MB`);
   if ((await dirSize(uid)) + declared > USER_QUOTA) throw new HttpError(413, 'storage_full', 'Your file storage is full. Delete old chats to free space.');
@@ -308,17 +320,20 @@ export async function saveUpload(uid, req, { name, mime, transcribe = false, lan
   if (Number.isFinite(at) && at !== null) meta.at = Math.max(0, Math.round(at * 10) / 10);
   if (label) meta.label = String(label).slice(0, 120);
   try { await analyze(uid, meta, file, { transcribe, lang }); } catch (e) { meta.note = `Could not read this file (${e.message}).`; }
-  await fsp.writeFile(`${file}.json`, vault().seal(`${file}.json`, JSON.stringify(meta)), { mode: 0o600 });
+  await writeFileAtomic(file+'.json',JSON.stringify(meta));
+  sizeCache.delete(uid);
   return meta;
 }
 
 async function analyze(uid, meta, file, { transcribe, lang }) {
   const id = meta.id;
-  let text = '';
+  let index, text = '';
   const buf = meta.kind === 'video' || (meta.kind === 'audio' && meta.size > 40e6) ? null : await vault().read(file);
   if (meta.kind === 'unknown' && buf) meta.kind = isTextBuffer(buf, meta.name) ? 'text' : 'binary';
   switch (meta.kind) {
-    case 'image': { const d = imageSize(buf); if (d) { meta.w = d.w; meta.h = d.h; } if (/\.(heic|heif|tiff?|ico|avif)$/i.test(meta.name)) meta.note = 'This image format may not be understood by the model; JPEG or PNG works best.'; break; }
+    case 'binary': meta.note='Header (hex): '+buf.subarray(0,24).toString('hex'); break;
+    case 'image': { if (tools.ocr && !meta.group) { text=await ocr(buf); if (text) meta.how='OCR'; }
+      const d = imageSize(buf); if (d) { meta.w = d.w; meta.h = d.h; } if (/\.(heic|heif|tiff?|ico|avif)$/i.test(meta.name)) meta.note = 'This image format may not be understood by the model; JPEG or PNG works best.'; break; }
     case 'text': case 'code': {
       text = decodeText(buf);
       if (/\.rtf$/i.test(meta.name) || /^\{\\rtf/.test(text)) text = rtfText(text);
@@ -337,6 +352,10 @@ async function analyze(uid, meta, file, { transcribe, lang }) {
         text = r.text; meta.how = r.how;
         if (text.replace(/\s+/g, '').length < 200) {
           const pages = await pdfPages(uid, id, buf);
+          if (tools.ocr) for (const [i,page] of pages.entries()) {
+            const result=await ocr(await vault().read(path.join(dirOf(uid),page)));
+            if (result) text+=`\n[OCR page ${i+1}]\n${result}`;
+          }
           if (pages.length) { meta.pages = pages; meta.note = 'Scanned PDF: the first pages are sent as images.'; }
           else if (!text.trim()) meta.note = 'No text could be extracted from this PDF (it may be scanned). Install poppler (pdftoppm) on the server to read scanned PDFs.';
         }
@@ -351,6 +370,7 @@ async function analyze(uid, meta, file, { transcribe, lang }) {
     case 'archive': {
       const a = archiveText(buf, meta.name);
       text = a.text; meta.importable = a.textFiles >= 2;
+      index=a.index; meta.coverage=a.coverage; meta.truncated=!!a.coverage.skipped;
       break;
     }
     case 'audio': {
@@ -366,8 +386,15 @@ async function analyze(uid, meta, file, { transcribe, lang }) {
     default: break;
   }
   text = text.replace(/\u0000/g, '');
+  if (!index && text.length>12000) index=chunks(meta.name,text.slice(0,12000000));
+  if (index?.length) {
+    const serialized=JSON.stringify(index);
+    if (Buffer.byteLength(serialized)+await dirSize(uid)>USER_QUOTA) throw new Error('Insufficient space for full index');
+    await writeFileAtomic(file+'.rag',serialized);
+    meta.indexed=index.length;
+  }
   if (text.length > MAX_TEXT) { text = text.slice(0, MAX_TEXT); meta.truncated = true; }
-  if (text) { meta.chars = text.length; await fsp.writeFile(`${file}.txt`, vault().seal(`${file}.txt`, text), { mode: 0o600 }); }
+  if (text) { meta.chars=text.length; await writeFileAtomic(file+'.txt',text); }
 }
 
 // ───────────── access ─────────────
@@ -390,4 +417,4 @@ export async function removeFile(uid, id) {
 }
 export async function removeUserFiles(uid) { await fsp.rm(dirOf(uid), { recursive: true, force: true }); sizeCache.delete(uid); }
 
-export const publicMeta = (m) => ({ id: m.id, name: m.name, mime: m.mime, size: m.size, kind: m.kind, w: m.w, h: m.h, chars: m.chars, truncated: m.truncated, note: m.note, importable: m.importable, transcript: m.transcript, pages: m.pages?.length || 0, group: m.group, at: m.at, label: m.label });
+export const publicMeta = (m) => ({ id: m.id, name: m.name, mime: m.mime, size: m.size, kind: m.kind, w: m.w, h: m.h, chars:m.chars, coverage:m.coverage,indexed:m.indexed,truncated: m.truncated, note: m.note, importable: m.importable, transcript: m.transcript, pages: m.pages?.length || 0, group: m.group, at: m.at, label: m.label });

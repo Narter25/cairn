@@ -12,8 +12,7 @@ export async function gcUploads({ olderThanMs = 24 * 3600_000 } = {}) {
   let users;
   try { users = (await fsp.readdir(root, { withFileTypes: true })).filter(e => e.isDirectory()).map(e => e.name); } catch { return 0; }
   for (const uid of users) {
-    const referenced = new Set();
-    for (const c of chats.listChats(uid)) for (const m of chats.chatDoc(uid, c.id).data.messages) for (const a of m.attachments || []) referenced.add(a.id);
+    const referenced = chats.attachmentIds(uid);
     let names;
     try { names = await fsp.readdir(path.join(root, uid)); } catch { continue; }
     for (const n of names) {
@@ -23,6 +22,7 @@ export async function gcUploads({ olderThanMs = 24 * 3600_000 } = {}) {
       try {
         const st = await fsp.stat(path.join(root, uid, n));
         if (Date.now() - st.mtimeMs < olderThanMs) continue;
+        if (chats.attachmentIds(uid).has(id)) continue;
         await files.removeFile(uid, id);
         removed++;
       } catch { /* ignore */ }

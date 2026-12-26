@@ -5,13 +5,14 @@
     "tagline": { "en": "Build it stone by stone.", "ru": "Шаг за шагом, камень за камнем." }
   },
   "windowHours": 5,
-  "defaultModel": "quartz-1.6",
+  "defaultModel": "quartz-1.7",
+  "previousGenerations": ["1.6", "1.5", "1"],
   "models": [
     {
-      "id": "opal-1.6",
+      "id": "opal-1.7",
       "family": "opal",
       "name": "Opal",
-      "version": "1.6",
+      "version": "1.7",
       "tier": 1,
       "mohs": "5.5–6.5",
       "tagline": { "en": "Fast and light, for everyday use", "ru": "Быстрая и лёгкая, на каждый день" },
@@ -25,7 +26,7 @@
       "maxOutput": 8000,
       "chain": [
         { "provider": "google", "models": ["gemma-4-31b-it"], "vision": true, "reasoning": "prompt", "ctx": 262144, "rpm": 25, "rpd": 13000, "tpmIn": 16000, "promptBudget": 11000 },
-        { "provider": "google", "models": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 12, "rpd": 450, "promptBudget": 60000 },
+        { "provider": "google", "skills": ["research"], "models": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 12, "rpd": 450, "promptBudget": 60000 },
         { "provider": "nvidia", "models": ["google/gemma-4-31b-it"], "vision": true, "reasoning": "prompt", "ctx": 262144, "rpm": 30, "promptBudget": 50000, "firstByteMs": 45000 },
         { "provider": "openrouter", "models": ["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"], "vision": true, "reasoning": "prompt", "ctx": 262144, "rpm": 15, "rpd": 180, "promptBudget": 11000 },
         { "provider": "groq", "models": ["openai/gpt-oss-20b"], "vision": false, "reasoning": "native", "ctx": 131072, "rpm": 25, "rpd": 900, "tpm": 8000, "promptBudget": 4500, "maxOutput": 2500 },
@@ -33,10 +34,10 @@
       ]
     },
     {
-      "id": "quartz-1.6",
+      "id": "quartz-1.7",
       "family": "quartz",
       "name": "Quartz",
-      "version": "1.6",
+      "version": "1.7",
       "tier": 2,
       "mohs": "7",
       "tagline": { "en": "Balanced: the all-rounder", "ru": "Сбалансированная, на все случаи" },
@@ -50,19 +51,19 @@
       "maxOutput": 12000,
       "chain": [
         { "provider": "groq", "models": ["openai/gpt-oss-120b"], "vision": false, "reasoning": "native", "ctx": 131072, "rpm": 25, "rpd": 900, "tpm": 8000, "promptBudget": 4500, "maxOutput": 2800 },
-        { "provider": "nvidia", "models": ["nvidia/nemotron-3.5-super-vl-120b-a12b"], "vision": true, "reasoning": "prompt", "ctx": 1000000, "rpm": 30, "promptBudget": 80000 },
+        { "provider": "nvidia", "skills": ["code"], "models": ["nvidia/nemotron-3.5-super-vl-120b-a12b"], "vision": true, "reasoning": "prompt", "ctx": 1000000, "rpm": 30, "promptBudget": 80000 },
         { "provider": "openrouter", "models": ["nvidia/nemotron-3.5-super-vl:free"], "vision": true, "reasoning": "prompt", "ctx": 1000000, "rpm": 15, "rpd": 180, "promptBudget": 60000 },
-        { "provider": "google", "models": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 12, "rpd": 450, "promptBudget": 80000 },
+        { "provider": "google", "skills": ["research"], "models": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 12, "rpd": 450, "promptBudget": 80000 },
         { "provider": "google", "models": ["gemma-4-31b-it"], "vision": true, "reasoning": "prompt", "ctx": 262144, "rpm": 25, "rpd": 13000, "tpmIn": 16000, "promptBudget": 11000 },
         { "provider": "nvidia", "models": ["google/gemma-4-31b-it"], "vision": true, "reasoning": "prompt", "ctx": 262144, "rpm": 30, "promptBudget": 50000, "firstByteMs": 45000 },
         { "provider": "mistral", "models": ["mistral-small-latest"], "vision": true, "reasoning": "prompt", "ctx": 128000, "promptBudget": 40000 }
       ]
     },
     {
-      "id": "topaz-1.6",
+      "id": "topaz-1.7",
       "family": "topaz",
       "name": "Topaz",
-      "version": "1.6",
+      "version": "1.7",
       "tier": 3,
       "mohs": "8",
       "tagline": { "en": "Deep coding and long projects", "ru": "Глубокое программирование и большие проекты" },
@@ -75,20 +76,20 @@
       "defaultEffort": "auto",
       "maxOutput": 24000,
       "chain": [
-        { "provider": "deepseek", "models": ["deepseek-flash", "deepseek-v4-flash"], "vision": false, "reasoning": "native", "ctx": 1000000, "promptBudget": 100000, "firstByteMs": 45000 },
-        { "provider": "google", "models": ["gemini-4-hydrogen"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 4, "rpd": 18, "promptBudget": 120000, "firstByteMs": 60000 },
+        { "provider": "deepseek", "skills": ["math"], "models": ["deepseek-flash", "deepseek-v4-flash"], "vision": false, "reasoning": "native", "ctx": 1000000, "promptBudget": 100000, "firstByteMs": 45000 },
+        { "provider": "google", "skills": ["research"], "models": ["gemini-4-hydrogen"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 4, "rpd": 18, "promptBudget": 120000, "firstByteMs": 60000 },
         { "provider": "nvidia", "models": ["z-ai/glm-5.3-flash"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 30, "promptBudget": 80000, "firstByteMs": 45000, "effortMap": { "low": { "reasoning_effort": "low", "chat_template_kwargs": { "clear_thinking": true } }, "medium": { "reasoning_effort": "high", "chat_template_kwargs": { "clear_thinking": true } }, "high": { "reasoning_effort": "max", "chat_template_kwargs": { "clear_thinking": true } } } },
         { "provider": "openrouter", "models": ["nvidia/nemotron-3-ultra-550b-a55b:free"], "vision": false, "reasoning": "prompt", "ctx": 1000000, "rpm": 15, "rpd": 180, "promptBudget": 80000, "firstByteMs": 45000 },
-        { "provider": "mistral", "models": ["codestral-latest"], "vision": false, "reasoning": "prompt", "ctx": 256000, "promptBudget": 80000 },
+        { "provider": "mistral", "skills": ["code"], "models": ["codestral-latest"], "vision": false, "reasoning": "prompt", "ctx": 256000, "promptBudget": 80000 },
         { "provider": "groq", "models": ["qwen/qwen3.8-27b"], "vision": false, "reasoning": "native", "ctx": 131072, "rpm": 25, "rpd": 900, "tpm": 8000, "promptBudget": 4500, "maxOutput": 2800, "effortMap": { "low": { "reasoning_effort": "none" }, "medium": { "reasoning_effort": "default" }, "high": { "reasoning_effort": "default" } } },
-        { "provider": "google", "models": ["gemini-3.5-flash-lite"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 12, "rpd": 450, "promptBudget": 80000 }
+        { "provider": "google", "skills": ["research"], "models": ["gemini-3.5-flash-lite"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 12, "rpd": 450, "promptBudget": 80000 }
       ]
     },
     {
-      "id": "sapphire-1.6",
+      "id": "sapphire-1.7",
       "family": "sapphire",
       "name": "Sapphire",
-      "version": "1.6",
+      "version": "1.7",
       "tier": 4,
       "mohs": "9",
       "tagline": { "en": "Flagship: the deepest reasoning", "ru": "Флагман: самые глубокие рассуждения" },
@@ -101,8 +102,8 @@
       "defaultEffort": "high",
       "maxOutput": 32000,
       "chain": [
-        { "provider": "google", "models": ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 4, "rpd": 18, "promptBudget": 120000, "firstByteMs": 60000 },
-        { "provider": "deepseek", "models": ["deepseek-v4-pro", "deepseek-flash"], "vision": false, "reasoning": "native", "ctx": 1000000, "promptBudget": 120000, "firstByteMs": 90000 },
+        { "provider": "google", "skills": ["research"], "models": ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 4, "rpd": 18, "promptBudget": 120000, "firstByteMs": 60000 },
+        { "provider": "deepseek", "skills": ["math"], "models": ["deepseek-v4-pro", "deepseek-flash"], "vision": false, "reasoning": "native", "ctx": 1000000, "promptBudget": 120000, "firstByteMs": 90000 },
         { "provider": "nvidia", "models": ["moonshotai/kimi-k3.1-pro"], "vision": true, "reasoning": "native", "ctx": 1000000, "rpm": 20, "promptBudget": 100000, "firstByteMs": 60000 },
         { "provider": "openrouter", "models": ["nvidia/nemotron-3-ultra-550b-a55b:free"], "vision": false, "reasoning": "prompt", "ctx": 1000000, "rpm": 15, "rpd": 180, "promptBudget": 100000, "firstByteMs": 60000 }
       ]

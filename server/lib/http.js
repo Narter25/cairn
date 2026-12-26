@@ -69,7 +69,10 @@ export function json(res, status, obj, headers = {}) {
 
 export function sendError(res, err) {
   if (err instanceof HttpError) {
-    return json(res, err.status, { error: { code: err.code, message: err.message, ...err.extra } });
+    // Upstream speech errors can include internal model identifiers and response bodies.
+    const message = err.code?.startsWith('tts_') ? 'Speech playback is unavailable.'
+      : err.code?.startsWith('asr_') ? 'Speech recognition is unavailable.' : err.message;
+    return json(res, err.status, { error: { code: err.code, message, ...err.extra } });
   }
   console.error('[error]', err);
   return json(res, 500, { error: { code: 'internal', message: 'Internal server error' } });

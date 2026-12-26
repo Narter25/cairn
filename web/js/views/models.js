@@ -1,4 +1,4 @@
-// Model picker: a button inside the composer that opens a popover (bottom sheet on phones) with the four models,
+// Model picker: a button inside the composer that opens a popover (bottom sheet on phones) with the four families,
 // their remaining messages / reset countdown and the reasoning-effort control.
 import { h, icon, svg, segmented, isMobile, sheetGrip, dismissPopover } from '../ui.js';
 import { register, t, onLang, getLang, fmtDuration } from '../i18n.js';
@@ -8,18 +8,20 @@ import { openPlans, planLabelFor } from './billing.js';
 register({
   en: {
     'models.heading': 'Models', 'models.balance': 'Remaining',
+    'models.latest': 'Current', 'models.previous': 'Previous', 'models.generation': 'Generation',
     'models.title': 'Model and reasoning', 'models.effort': 'Reasoning effort', 'models.tier': 'Tier {n} of 4', 'models.vision': 'Understands images',
-    'models.no_key': 'No provider key on the server yet', 'models.left': '{left} of {limit} left', 'models.resets_in': 'Resets in {time}',
-    'models.used_up': 'Limit reached', 'models.window': 'Limits apply to your account and refresh every {h} h.',
+    'models.no_key': 'Not configured on the server', 'models.left': '{left} of {limit} left', 'models.resets_in': 'Resets in {time}',
+    'models.used_up': 'Limit reached', 'models.window': 'Versions in each family share one {h}-hour limit.',
     'models.effort.auto': 'Auto', 'models.effort.low': 'Low', 'models.effort.medium': 'Medium', 'models.effort.high': 'High', 'models.effort.max': 'Max',
     'models.hint.auto': 'Cairn decides how much to think for each message.', 'models.hint.low': 'Fastest. Light reasoning.',
     'models.hint.medium': 'A balance of speed and depth.', 'models.hint.high': 'Deeper reasoning, slower answers.', 'models.hint.max': 'The longest reasoning, for hard problems.'
   },
   ru: {
     'models.heading': 'Модели', 'models.balance': 'Осталось',
+    'models.latest': 'Текущие', 'models.previous': 'Предыдущие', 'models.generation': 'Поколение',
     'models.title': 'Модель и рассуждение', 'models.effort': 'Глубина рассуждений', 'models.tier': 'Уровень {n} из 4', 'models.vision': 'Понимает изображения',
-    'models.no_key': 'На сервере ещё нет ключа провайдера', 'models.left': 'осталось {left} из {limit}', 'models.resets_in': 'Обновится через {time}',
-    'models.used_up': 'Лимит исчерпан', 'models.window': 'Лимиты действуют на аккаунт и обновляются каждые {h} ч.',
+    'models.no_key': 'Пока не настроена', 'models.left': 'осталось {left} из {limit}', 'models.resets_in': 'Обновится через {time}',
+    'models.used_up': 'Лимит исчерпан', 'models.window': 'У всех версий одной модели общий лимит на {h} ч.',
     'models.effort.auto': 'Авто', 'models.effort.low': 'Низкая', 'models.effort.medium': 'Средняя', 'models.effort.high': 'Высокая', 'models.effort.max': 'Максимум',
     'models.hint.auto': 'Cairn сам решает, сколько думать над каждым сообщением.', 'models.hint.low': 'Быстрее всего. Лёгкое рассуждение.',
     'models.hint.medium': 'Баланс скорости и глубины.', 'models.hint.high': 'Глубже рассуждает, отвечает дольше.', 'models.hint.max': 'Самое долгое рассуждение — для сложных задач.'
@@ -33,6 +35,53 @@ export function gems(tier) {
   return el;
 }
 const untilReset = (q) => (q.resetsAt ? fmtDuration(Math.max(0, q.resetsAt - Date.now())) : '');
+
+let menuId = 0;
+/** Browsing a generation never changes the model used to send a message. The two
+ * views (composer and settings) share navigation, but keep their own selection. */
+export function generationTabs(list, selected, repaint) {
+  const versions = [...new Set(S.previousModels.map(m => m.version))]
+    .sort((a,b) => b.localeCompare(a, 'en', { numeric: true }));
+  if (!versions.length) return { el: list, profiles: () => S.models };
+  const prefix = 'model-generations-' + ++menuId;
+  const previous = S.previousModels.find(m => m.id === selected);
+  let version = previous?.version || versions[0];
+  let index = previous ? 1 : 0;
+  const currentVersions = [...new Set(S.models.map(m => m.version))];
+  const label = t('models.generation');
+  const names = [currentVersions.length === 1 ? label + ' ' + currentVersions[0] : t('models.latest'), t('models.previous')];
+  const tabs = h('div', { class: 'mg-tabs', role: 'tablist', 'aria-label': label });
+  const panels = names.map((name, i) => {
+    const id = prefix + '-' + i;
+    tabs.append(h('button', { type: 'button', role: 'tab', id, 'aria-controls': id + '-panel',
+      dataset: { generation: i ? 'previous' : 'current' }, onclick: () => activate(i) }, name));
+    return h('div', { id: id + '-panel', role: 'tabpanel', 'aria-labelledby': id });
+  });
+  const levels = segmented({ options: versions.map(v => ({ value: v, label: v })),
+    label, value: version, onChange: v => { if (v !== version) { version = v; repaint(); } } });
+  panels[1].append(h('div', { class: 'mg-versions' }, h('span', null, label), levels));
+  const el = h('div', { class: 'mg-browser' }, tabs, panels);
+  function show() {
+    tabs.style.setProperty('--tab', index);
+    panels.forEach((panel, i) => {
+      tabs.children[i].setAttribute('aria-selected', String(i === index));
+      tabs.children[i].tabIndex = i === index ? 0 : -1;
+      panel.hidden = i !== index;
+    });
+    panels[index].append(list);
+  }
+  function activate(i) {
+    if (i === index) return;
+    index = i; show(); repaint();
+  }
+  tabs.addEventListener('keydown', e => {
+    const i = { ArrowRight: 1-index, ArrowLeft: 1-index, Home: 0, End: 1 }[e.key];
+    if (!Number.isInteger(i)) return;
+    e.preventDefault(); activate(i); tabs.children[i].focus({ preventScroll: true });
+  });
+  show();
+  return { el, profiles: () => index ? S.previousModels.filter(m => m.version === version) : S.models };
+}
 
 export function createModelPicker({ getChat, onChange } = {}) {
   const chip = h('button', { type: 'button', class: 'mp-chip', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: () => (pop ? closePop() : openPop()) });
@@ -99,6 +148,7 @@ export function createModelPicker({ getChat, onChange } = {}) {
   function moveHighlight() {
     if (!pop) return;
     const row = pop.list.querySelector('.active');
+    pop.list.classList.toggle('has-selection', !!row);
     if (!row) return;
     pop.list.style.setProperty('--row-y', `${row.offsetTop}px`);
     pop.list.style.setProperty('--row-height', `${row.offsetHeight}px`);
@@ -122,19 +172,21 @@ export function createModelPicker({ getChat, onChange } = {}) {
       pop.levels = key;
     }
     pop.control.set(effort);
+    pop.options.firstElementChild.textContent = t('models.effort') +
+      (model && !pop.list.classList.contains('has-selection') ? ' · ' + model.label : '');
     const hint = t(`models.hint.${effort}`);
     if (pop.hint.textContent !== hint) pop.hint.replaceChildren(h('span', null, hint));
   }
 
-  function paintPop() {
+  function paintRows() {
     if (!pop) return;
-    const focused = pop.sheet.contains(document.activeElement) ? document.activeElement.dataset.value || '' : null;
-    const rows = S.models.map((m) => {
+    const focused = pop.list.contains(document.activeElement) && document.activeElement.dataset.model;
+    const rows = pop.tabs.profiles().map((m, i) => {
       const q = quotaView(m.id);
       const locked = modelLocked(m);
       const frac = q.limit ? q.remaining / q.limit : 0;
       return h('button', {
-        type: 'button', dataset: { model: m.id }, class: ['mp-row', q.blocked && !locked && 'blocked', locked && 'locked'], role: 'radio', disabled: !m.configured,
+        type: 'button', dataset: { model: m.id }, style: { '--order': i }, class: ['mp-row', q.blocked && !locked && 'blocked', locked && 'locked'], role: 'radio', disabled: !m.configured,
         onclick: () => (locked ? unlock(m) : choose({ model: m.id }))
       },
         h('span', { class: 'mp-main' },
@@ -149,43 +201,59 @@ export function createModelPicker({ getChat, onChange } = {}) {
               h('span', { class: ['progress', frac <= 0.2 && 'warn', q.blocked && 'danger'], style: { '--p': `${Math.round(frac * 100)}%` } }, h('i'))]));
     });
     pop.list.replaceChildren(...rows);
+    paintSelection();
+    place();
+    if (focused) rows.find(row => row.dataset.model === focused)?.focus({ preventScroll: true });
+  }
+
+  function paintPop(latest = false) {
+    if (!pop) return;
     pop.list.setAttribute('aria-label', t('models.title'));
     pop.sheet.setAttribute('aria-label', t('models.title'));
     const heading = h('div', { class: 'mp-heading' }, h('h2', null, t('models.heading')), h('span', null, t('models.balance')));
-    pop.sheet.replaceChildren(pop.grip, heading, pop.list, pop.options, h('p', { class: 'mp-foot' }, t('models.window', { h: S.windowHours })));
-    paintSelection();
-    place();
-    if (focused != null) {
-      const match = [...pop.sheet.querySelectorAll('button')].find(b => b.dataset.value === focused);
-      (match || pop.sheet.querySelector('.mp-row.active'))?.focus({ preventScroll: true });
-    }
+    pop.tabs = generationTabs(pop.list, latest ? null : current().id, paintRows);
+    pop.sheet.replaceChildren(pop.grip, heading, pop.tabs.el, pop.options, h('p', { class: 'mp-foot' }, t('models.window', { h: S.windowHours })));
+    paintRows();
   }
 
   function place() {
     if (!pop) return;
     const s = pop.sheet.style;
-    if (isMobile()) { s.top = s.bottom = s.left = s.maxHeight = ''; return; }
+    if (isMobile()) { s.top = s.bottom = s.left = s.maxHeight = s.transformOrigin = ''; return; }
     s.top = s.bottom = s.maxHeight = '';
     const r = chip.getBoundingClientRect();
     const w = pop.sheet.offsetWidth; const hgt = pop.sheet.offsetHeight;
     s.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
     const above = r.top > hgt + 16 || r.top > innerHeight - r.bottom;
     const space = (above ? r.top : innerHeight - r.bottom) - 16;
+    // On the start screen the composer sits near the middle. Let the full
+    // catalogue open beside it instead of clipping the lower rows at the chip.
+    if (S.previousModels.length && hgt > space) {
+      const right = innerWidth - r.right >= w + 20;
+      const left = r.left >= w + 20;
+      if (right || left) s.left = `${right ? r.right + 12 : r.left - w - 12}px`;
+      s.top = `${Math.max(8, Math.min((r.top + r.bottom - hgt) / 2, innerHeight - hgt - 8))}px`;
+      s.transformOrigin = right ? 'left center' : left ? 'right center' : 'center';
+      return;
+    }
     if (hgt > space) s.maxHeight = `${Math.max(0, space)}px`;
     if (above) { s.bottom = `${innerHeight - r.top + 8}px`; s.transformOrigin = 'bottom left'; }
     else { s.top = `${r.bottom + 8}px`; s.transformOrigin = 'top left'; }
   }
 
-  function openPop() {
+  function openPop({ latest = false } = {}) {
     if (pop || !S.models.length) return;
     const layer = h('div', { class: 'mp-layer', onpointerdown: (e) => { if (e.target === layer) { e.preventDefault(); closePop(); } } });
-    const sheet = h('div', { class: 'mp-pop', role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': t('models.title') });
+    const sheet = h('div', { class: 'mp-pop opening', role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': t('models.title') });
+    sheet.addEventListener('animationend', e => {
+      if (e.target === sheet) sheet.classList.remove('opening');
+    });
     layer.append(sheet);
     document.body.append(layer);
     const onKey = (e) => {
       if (e.key === 'Escape') { e.stopPropagation(); closePop(); }
       if (e.key !== 'Tab') return;
-      const buttons = [...sheet.querySelectorAll('button:not([disabled])')];
+      const buttons = [...sheet.querySelectorAll('button:enabled')].filter(b => b.tabIndex >= 0 && b.offsetParent);
       const first = buttons[0], last = buttons.at(-1);
       if (!first) { e.preventDefault(); return; }
       if (document.activeElement === (e.shiftKey ? first : last) || !sheet.contains(document.activeElement)) {
@@ -201,8 +269,8 @@ export function createModelPicker({ getChat, onChange } = {}) {
     pop = { layer, sheet, onKey, list, observer, grip: sheetGrip(closePop), options: h('div', { class: 'mp-options' }), hint: h('p', { class: 'mp-hint' }) };
     observer.observe(list);
     chip.setAttribute('aria-expanded', 'true');
-    paintPop();
-    (sheet.querySelector('.mp-row.active:enabled') || sheet.querySelector('button:enabled') || sheet).focus({ preventScroll: true });
+    paintPop(latest);
+    (sheet.querySelector('.mp-row.active:enabled') || sheet.querySelector('[aria-selected="true"]') || sheet.querySelector('button:enabled') || sheet).focus({ preventScroll: true });
   }
   function closePop() {
     if (!pop) return;
@@ -215,7 +283,8 @@ export function createModelPicker({ getChat, onChange } = {}) {
 
   const refresh = () => { paintChip(); paintSelection(); };
   const rebuild = () => { paintChip(); paintPop(); };
-  const offs = [on('quota', rebuild), on('models', rebuild), on('billing', rebuild), on('settings', refresh), on('tick', rebuild), onLang(rebuild)];
+  const refreshRows = () => { paintChip(); paintRows(); };
+  const offs = [on('quota', refreshRows), on('models', rebuild), on('billing', refreshRows), on('settings', refresh), on('tick', refreshRows), onLang(rebuild)];
   paintChip();
   return { el, refresh, open: openPop, close: closePop, destroy() { closePop(); offs.forEach(f => f()); el.remove(); } };
 }

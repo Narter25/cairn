@@ -32,30 +32,141 @@ async function confirmEmail(client, email, s = srv) {
 }
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
-before(async () => { srv = await startServer({ env: { LIMIT_OPAL_1_5: '3' } }); c = new Client(srv.base); });
+before(async () => { srv = await startServer({ env: { LIMIT_OPAL_1_6: '3' } }); c = new Client(srv.base); });
 after(async () => { await srv.stop(); });
 
 describe('basics and security', () => {
-  it('carries the existing 1.5 window into 1.6 without resetting usage or ignoring overrides', () => {
+  it('carries the existing 1.6 window into 1.7 without resetting usage if 1.6 has been retired', () => {
     const dir = fs.mkdtempSync(path.join(srv.dir, 'migration-'));
     const start = Date.now() - 1500;
     const db = openVault(dir, '', true), usage = path.join(dir, 'usage.json');
-    fs.writeFileSync(usage, db.seal(usage, JSON.stringify({ u: { one: { 'topaz-1.5': { start, count: 2 } } } })));
+    fs.writeFileSync(usage, db.seal(usage, JSON.stringify({ u: { one: { 'topaz-1.6': { start, count: 2 } } } })));
     const script = `
-      import { resolveModelId, status, reserve, flushLimits } from './server/lib/limits.js';
-      const id = resolveModelId('topaz-1.5');
+      import { modelsConfig } from './server/config.js';
+      modelsConfig.previousGenerations = [];
+      const { resolveModelId, status, reserve, flushLimits } = await import('./server/lib/limits.js');
+      const id = resolveModelId('topaz-1.6');
       const before = status('one', id);
       reserve('one', id);
       await flushLimits();
       console.log(JSON.stringify({ id, before, after: status('one', id) }));`;
     const r = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], {
-      env: { ...process.env, DATA_DIR: dir, LIMIT_TOPAZ_1_5: '4', LIMIT_TOPAZ_1_6: '5' }
+      env: { ...process.env, DATA_DIR: dir, LIMIT_TOPAZ_1_6: '4', LIMIT_TOPAZ_1_7: '5' }
     }));
-    assert.equal(r.id, 'topaz-1.6');
+    assert.equal(r.id, 'topaz-1.7');
     assert.equal(r.before.remaining, 3);
     assert.equal(r.before.resetsAt, start + r.before.windowMs);
     assert.equal(r.after.used, 3);
-    assert.deepEqual(JSON.parse(db.readSync(usage)).u.one, { 'topaz-1.6': { start, count: 3 } });
+    assert.deepEqual(JSON.parse(db.readSync(usage)).u.one, { 'topaz-1.7': { start, count: 3 } });
+  });
+
+  it('keeps exact generation IDs while sharing the existing 1.6 window', () => {
+    const dir = fs.mkdtempSync(path.join(srv.dir, 'parallel-'));
+    const start = Date.now() - 1500;
+    const db = openVault(dir, '', true), usage = path.join(dir,'usage.json');
+    fs.writeFileSync(usage,db.seal(usage,JSON.stringify({u:{one:{'topaz-1.6':{start,count:2}}}})));
+    const script = `
+      import { resolveModelId, modelById, status, reserve, flushLimits } from './server/lib/limits.js';
+      import { generationProfiles } from './server/config.js';
+      import assert from 'node:assert/strict';
+      for (const profile of generationProfiles) {
+        assert.equal(resolveModelId(profile.id),profile.id);
+        assert.equal(modelById(profile.id),profile);
+      }
+      assert.equal(resolveModelId('topaz'),'topaz-1.7');
+      assert.equal(resolveModelId(null),'quartz-1.7');
+      assert.equal(status('one','topaz-1.7').remaining,3);
+      assert.equal(status('one','topaz-1.6').remaining,3);
+      reserve('one','topaz-1.6'); reserve('one','topaz-1.7');
+      await flushLimits();`;
+    execFileSync(process.execPath,['--input-type=module','-e',script],{
+      env:{...process.env, DATA_DIR:dir, LIMIT_TOPAZ_1_6:'4', LIMIT_TOPAZ_1_7:'5'}
+    });
+    const account = JSON.parse(db.readSync(usage)).u.one;
+    assert.deepEqual(account,{'topaz-1.7':{start,count:4}});
+  });
+
+  it('merges live windows once, preserves older counts, and refunds the correct family across restarts', () => {
+    const dir=fs.mkdtempSync(path.join(srv.dir,'windows-'));
+    const db=openVault(dir,'',true), file=path.join(dir,'usage.json');
+    const start=Date.now()-4000;
+    fs.writeFileSync(file,db.seal(file,JSON.stringify({u:{one:{
+      'sapphire-1':{start:start-5*3600000,count:12},
+      'sapphire-1.5':{start:start-100,count:1,charges:['same']},
+      'sapphire-1.6':{start,count:2,charges:['same','second']},
+      'sapphire-1.7':{start:start-500,count:2}
+    }}})));
+    const run=body=>execFileSync(process.execPath,['--input-type=module','-e',`
+      import assert from 'node:assert/strict';
+      import {status,reserve,refund,flushLimits,resetUser} from './server/lib/limits.js';
+      const versions=['1.7','1.6','1.5','1'].map(v=>'sapphire-'+v);
+      const start=${start};
+      const check=n=>{for(const id of versions){
+        const q=status('one',id);
+        assert.equal(q.used,n);assert.equal(q.remaining,4-n);assert.equal(q.model,id);
+        assert.equal(q.resetsAt,n ? start+q.windowMs : null);
+      }};
+      ${body}
+      await flushLimits();`],{env:{...process.env,DATA_DIR:dir,LIMIT_SAPPHIRE_1_7:'4',LIMIT_SAPPHIRE_1_6:'100'}});
+    run(`check(4);
+      for (const id of versions) assert.throws(()=>reserve('one',id,'new'),{status:429,code:'limit'});
+      assert.equal(status('two','sapphire-1.6').remaining,4);
+      assert.equal(status('one','quartz-1.7').used,0);
+      reserve('one','sapphire-1','second');
+      refund('one','sapphire-1.5','same'); refund('one','sapphire-1.6','same');
+      check(3);`);
+    assert.deepEqual(JSON.parse(db.readSync(file)).u.one,{'sapphire-1.7':{start,count:3,charges:['second']}});
+    run(`check(3);
+      reserve('one','sapphire-1','new');check(4);
+      const reset=status('one','sapphire-1.7').resetsAt;
+      Date.now=()=>reset;check(0);
+      reserve('one','sapphire-1.5','next');assert.equal(status('one','sapphire-1.7').used,1);
+      resetUser('one','sapphire-1.6');check(0);`);
+  });
+
+  it('upgrades 1.6 selections once even after an interrupted boot, preserving history and later manual choices', () => {
+    const dir=fs.mkdtempSync(path.join(srv.dir,'selections-'));
+    const db=openVault(dir,'',true);
+    const write=(name,data)=>{
+      const file=path.join(dir,name);
+      fs.mkdirSync(path.dirname(file),{recursive:true});
+      fs.writeFileSync(file,db.seal(file,typeof data==='string'?data:JSON.stringify(data)));
+    };
+    write('secret.key','a'.repeat(64));
+    write('users.json',{users:{
+      alpha:{id:'alpha',username:'alpha',settings:{model:'quartz-1.6',lang:'ru'}},
+      beta:{id:'beta',username:'beta',settings:{model:'opal-1.5'}}
+    }});
+    const chats={chat01:{id:'chat01',model:'topaz-1.6',updatedAt:123,workspace:'demo',pinned:true},
+      chat02:{id:'chat02',model:'sapphire-1.5'},chat03:{id:'chat03',model:null}};
+    write('chats/alpha/index.json',{chats});
+    write('chats/alpha/chat01.json',{messages:[{model:'topaz-1.6',text:'Исходный ответ'}],summary:'resumé',branches:[{id:'v1'}]});
+    const file=path.join(dir,'chats/alpha/chat01.json'),before=fs.readFileSync(file);
+    const run=body=>execFileSync(process.execPath,['--input-type=module','-e',`
+      import assert from 'node:assert/strict';
+      import * as auth from './server/lib/auth.js';
+      import * as chats from './server/lib/chats.js';
+      import {models} from './server/lib/limits.js';
+      import {flushAll} from './server/lib/store.js';
+      const boot=()=>auth.upgradeSelections17(models,chats.upgradeIndex);
+      ${body}
+      await flushAll();`],{env:{...process.env,DATA_DIR:dir}});
+    run(`await assert.rejects(auth.upgradeSelections17(models,async(uid,moves)=>{
+        await chats.upgradeIndex(uid,moves);throw Error('interrupted');
+      }),/interrupted/);
+      assert.equal(auth.getUser('alpha').settings.model,'quartz-1.6');`);
+    run(`await boot();
+      assert.deepEqual(auth.getUser('alpha').settings,{model:'quartz-1.7',lang:'ru'});
+      assert.equal(auth.getUser('beta').settings.model,'opal-1.5');
+      assert.deepEqual(chats.getMeta('alpha','chat01'),{...${JSON.stringify(chats.chat01)},model:'topaz-1.7'});
+      assert.equal(chats.getMeta('alpha','chat02').model,'sapphire-1.5');
+      assert.equal(chats.getMeta('alpha','chat03').model,null);
+      auth.updateSettings(auth.getUser('alpha'),{model:'quartz-1.6'});
+      chats.touch('alpha','chat01',{model:'topaz-1.6'});`);
+    run(`await boot();
+      assert.equal(auth.getUser('alpha').settings.model,'quartz-1.6');
+      assert.equal(chats.getMeta('alpha','chat01').model,'topaz-1.6');`);
+    assert.deepEqual(fs.readFileSync(file),before);
   });
 
   it('health and anonymous session', async () => {
@@ -63,8 +174,9 @@ describe('basics and security', () => {
     assert.equal(h.data.ok, true);
     const s = await c.get('/api/session');
     assert.equal(s.data.user, null);
+    assert.deepEqual(s.data.features.paidFamilies,[]);
     assert.equal(s.data.models.length, 4);
-    assert.deepEqual(s.data.models.map(m => m.label), ['Opal 1.6', 'Quartz 1.6', 'Topaz 1.6', 'Sapphire 1.6']);
+    assert.deepEqual(s.data.models.map(m => m.label), ['Opal 1.7', 'Quartz 1.7', 'Topaz 1.7', 'Sapphire 1.7']);
     assert.ok(!JSON.stringify(s.data).includes('mock-key'));
   });
   it('requires sign-in and the CSRF header', async () => {
@@ -91,7 +203,7 @@ describe('accounts', () => {
     assert.equal(r.data.codeMail, 'sent');
     assert.equal(r.data.user.role, 'owner');
     assert.equal(r.data.user.settings.lang, 'ru');
-    assert.ok(r.data.quota['opal-1.6'].remaining === 3);
+    assert.ok(r.data.quota['opal-1.7'].remaining === 3);
     const me = await c.get('/api/me');
     assert.equal(me.data.user.username, 'alice');
     await sleep(400);
@@ -149,16 +261,100 @@ describe('accounts', () => {
   });
 });
 
+describe('Cairn 1.3.0 presentation', () => {
+  it('publishes the three previous generations independently of the current list, without internal names', async () => {
+    const names = ['Opal', 'Quartz', 'Topaz', 'Sapphire'];
+    const catalogue = (await c.get('/api/models')).data;
+    const { previousModels, quota } = catalogue;
+    assert.deepEqual(previousModels.map(m => m.label), ['1.6','1.5','1'].flatMap(v => names.map(name => name+' '+v)));
+    assert.deepEqual(previousModels, (await c.get('/api/me')).data.previousModels);
+    for (const m of previousModels) {
+      assert.equal(m.id,m.family+'-'+m.version);
+      assert.equal(quota[m.id].model,m.id);
+      assert.ok(m.configured && !m.access.locked && !m.chain);
+    }
+    assert.doesNotMatch(JSON.stringify(previousModels), /gemini|gemma|deepseek|openrouter|nvidia|groq|mistral|google|gpt-oss|qwen/i);
+  });
+
+  it('streams, charges and stores each historical ID verbatim, including an old chat with no explicit override', async () => {
+    const app = await startServer({env:{LIMIT_OPAL_1_7:'3'}});
+    try {
+      const client = new Client(app.base);
+      const email = 'generation@example.com';
+      const reg = await client.post('/api/auth/register',{username:'Generations',email,password:PW,birth:'1994-06-11',lang:'ru'});
+      assert.equal(reg.status,201);
+      await confirmEmail(client,email,app);
+      const {previousModels} = (await client.get('/api/models')).data;
+      const chat = (await client.post('/api/chats',{title:'Versions',model:previousModels[0].id})).data.chat;
+      for (const [i,m] of previousModels.entries()) {
+        const reply = await ask(client,chat.id,'Explain a short example '+i, i ? {model:m.id} : {});
+        assert.equal(reply.status,201,m.id);
+        assert.equal(reply.message.status,'done',m.id);
+        assert.equal(reply.message.model,m.id);
+        assert.equal(reply.done.quota.model,m.id);
+        assert.equal(reply.done.quota.used,Math.floor(i/4)+1);
+      }
+      const { messages } = (await client.get('/api/chats/'+chat.id)).data;
+      assert.deepEqual(messages.filter(m=>m.role==='assistant').map(m=>m.model),previousModels.map(m=>m.id));
+      const {quota,models}=(await client.get('/api/models')).data;
+      assert.ok([...models,...previousModels].every(m=>quota[m.id].used===3));
+      const next = (await client.post('/api/chats',{})).data.chat;
+      for (const model of ['opal-1.7','opal-1']) {
+        const blocked=await ask(client,next.id,'Another chat',{model});
+        assert.equal(blocked.status,429);
+        assert.equal(blocked.data.error.code,'limit');
+      }
+    } finally { await app.stop(); }
+  });
+
+  it('keeps stable channel permissions and only lists the public profiles', async () => {
+    const { features, models, app, user } = (await c.get('/api/me')).data;
+    assert.equal(app.version, '1.3.0');
+    assert.deepEqual(models.map(m => m.label), ['Opal 1.7','Quartz 1.7','Topaz 1.7','Sapphire 1.7']);
+    const { channels } = features;
+    const { models: configured } = JSON.parse(fs.readFileSync('config/models.json', 'utf8'));
+    assert.equal(new Set(channels.map(x=>x.number)).size, channels.length);
+    assert.deepEqual(channels.slice(0,6).map(x=>x.id), ['google','groq','nvidia','openrouter','mistral','deepseek']);
+    assert.ok(channels.every(({id, profiles}) => {
+      const expected = configured.filter(m=>m.chain.some(e=>e.provider===id)).map(m=>m.name);
+      return profiles.join() === expected.join();
+    }));
+    const allow = channels.slice(1).map(x=>x.id);
+    try {
+      assert.equal((await c.patch('/api/me/settings', {providers: allow})).status, 200);
+      assert.deepEqual((await c.get('/api/me')).data.user.settings.providers, allow);
+    } finally { await c.patch('/api/me/settings', {providers: user.settings.providers ?? null}); }
+  });
+  it('serves the announcement locally in both codecs with no login or redirect', async () => {
+    for (const [ext,type] of [['mp4','video/mp4'],['webm','video/webm'],['jpg','image/jpeg']]) {
+      const response = await fetch(srv.base+'/media/cairn-17.'+ext, {redirect:'error'});
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-type').split(';')[0], type);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), fs.readFileSync('web/media/cairn-17.'+ext));
+    }
+  });
+});
+
 describe('chats and runs', () => {
   let chat;
   it('creates a chat, streams a reply with reasoning, titles it and counts the quota', async () => {
-    chat = (await c.post('/api/chats', { model: 'opal-1.6' })).data.chat;
-    const r = await ask(c, chat.id, 'Hello there, explain closures', { model: 'opal-1.5', effort: 'medium' });
+    chat = (await c.post('/api/chats', { model: 'opal-1.7' })).data.chat;
+    // Unknown retired IDs still fall back to the latest version of the family.
+    const r = await ask(c, chat.id, 'Hello there, explain closures', { model: 'opal-1.4', effort: 'medium' });
     assert.equal(r.status, 201);
     assert.equal(r.message.status, 'done');
     assert.match(r.message.text, /## Answer/);
-    assert.ok(r.message.reasoning.length > 5);
-    assert.equal(r.message.model, 'opal-1.6');
+    assert.ok(r.message.stages.some(s=>s.phase==='writing'));
+    assert.equal(r.message.reasoning,undefined);
+    assert.ok(!r.events.some(e=>e.event==='reasoning'));
+    assert.equal(r.message.model, 'opal-1.7');
+    const history = (await c.get('/api/chats/'+chat.id)).data.messages.at(-1);
+    const routes = r.events.map(e=>e.event==='route' ? e.data : e.data?.route).filter(Boolean);
+    assert.ok(routes.length > 0);
+    for (const route of [...routes, r.message.route, history.route]) {
+      assert.ok(route.maxTokens > 0);
+      assert.ok(!('label' in route || 'model' in route || 'provider' in route));
+    }
     const kinds = new Set(r.events.map(e => e.event));
     for (const k of ['snapshot', 'text', 'done']) assert.ok(kinds.has(k), `missing event ${k}`);   // plan/route may already be inside the snapshot for a late subscriber
     assert.ok(r.events.find(e => e.event === 'snapshot').data.effort);
@@ -171,44 +367,45 @@ describe('chats and runs', () => {
     assert.equal(full.messages[0].role, 'user');
   });
   it('answers in the language of the message and keeps the context', async () => {
-    const r = await ask(c, chat.id, 'Привет! Расскажи про замыкания', { model: 'opal-1.6' });
+    const r = await ask(c, chat.id, 'Привет! Расскажи про замыкания', { model: 'opal-1.7' });
     assert.match(r.message.text, /## Ответ/);
     const log = await (await fetch(`${srv.mock}/_log`)).json();
     assert.ok(log.at(-1).messages >= 4);
   });
   it('blocks a model whose limit is spent in every chat, but not other models', async () => {
-    const r1 = await ask(c, chat.id, 'third message', { model: 'opal-1.6' });
+    const r1 = await ask(c, chat.id, 'third message', { model: 'opal-1.7' });
     assert.equal(r1.message.status, 'done');
-    const r2 = await c.post(`/api/chats/${chat.id}/messages`, { text: 'fourth', model: 'opal-1.6' });
+    const r2 = await c.post(`/api/chats/${chat.id}/messages`, { text: 'fourth', model: 'opal-1.7' });
     assert.equal(r2.status, 429);
     assert.equal(r2.data.error.code, 'limit');
     assert.ok(r2.data.error.resetsAt > Date.now());
     const other = (await c.post('/api/chats', {})).data.chat;
-    assert.equal((await c.post(`/api/chats/${other.id}/messages`, { text: 'again', model: 'opal-1.6' })).status, 429);
-    const q = await ask(c, other.id, 'a different model', { model: 'quartz-1.6' });
+    assert.equal((await c.post(`/api/chats/${other.id}/messages`, { text: 'again', model: 'opal-1.7' })).status, 429);
+    const q = await ask(c, other.id, 'a different model', { model: 'quartz-1.7' });
     assert.equal(q.message.status, 'done');
     assert.equal(q.done.quota.used, 1);
   });
   it('fails over to the next engine when one is rate-limited', async () => {
     const ch = (await c.post('/api/chats', {})).data.chat;
     await fetch(`${srv.mock}/_reset`);
-    const r = await ask(c, ch.id, 'please [[fail:429:google]] answer anyway', { model: 'topaz-1.6' });
+    const r = await ask(c, ch.id, 'please [[fail:429:google]] answer anyway', { model: 'topaz-1.7' });
     assert.equal(r.message.status, 'done');
     const log = await (await fetch(`${srv.mock}/_log`)).json();
     assert.ok(log.some(l => l.failed === 429) || log.length >= 1);
   });
   it('reports exhausted engines clearly and refunds the message', async () => {
     const ch = (await c.post('/api/chats', {})).data.chat;
-    const before = (await c.get('/api/me')).data.quota['sapphire-1.6'].used;
-    const r = await ask(c, ch.id, 'this will fail [[fail:500]]', { model: 'sapphire-1.6' });
+    const before = (await c.get('/api/me')).data.quota['sapphire-1.7'].used;
+    const r = await ask(c, ch.id, 'this will fail [[fail:500]]', { model: 'sapphire-1.7' });
     assert.equal(r.message.status, 'error');
     assert.equal(r.message.error.code, 'engines_busy');
-    const after = (await c.get('/api/me')).data.quota['sapphire-1.6'].used;
+    assert.equal(r.message.error.details, undefined);
+    const after = (await c.get('/api/me')).data.quota['sapphire-1.7'].used;
     assert.equal(after, before);
   });
   it('can be stopped, and the partial text is kept', async () => {
     const ch = (await c.post('/api/chats', {})).data.chat;
-    const r = await c.post(`/api/chats/${ch.id}/messages`, { text: 'slow one [[slow]]', model: 'quartz-1.6' });
+    const r = await c.post(`/api/chats/${ch.id}/messages`, { text: 'slow one [[slow]]', model: 'quartz-1.7' });
     assert.equal(r.status, 201);
     const events = c.sse(`/api/runs/${r.data.runId}/events`);
     await sleep(900);
@@ -218,13 +415,13 @@ describe('chats and runs', () => {
     assert.equal(done.message.status, 'stopped');
     assert.match(done.message.text, /word1/);
     // a second message may follow
-    assert.equal((await ask(c, ch.id, 'next question', { model: 'quartz-1.6' })).message.status, 'done');
+    assert.equal((await ask(c, ch.id, 'next question', { model: 'quartz-1.7' })).message.status, 'done');
   });
   it('re-attaches to a running reply (snapshot) and rejects a parallel send', async () => {
     const ch = (await c.post('/api/chats', {})).data.chat;
-    const r = await c.post(`/api/chats/${ch.id}/messages`, { text: 'slow again [[slow]]', model: 'quartz-1.6' });
+    const r = await c.post(`/api/chats/${ch.id}/messages`, { text: 'slow again [[slow]]', model: 'quartz-1.7' });
     await sleep(700);
-    assert.equal((await c.post(`/api/chats/${ch.id}/messages`, { text: 'parallel', model: 'quartz-1.6' })).data.error.code, 'busy');
+    assert.equal((await c.post(`/api/chats/${ch.id}/messages`, { text: 'parallel', model: 'quartz-1.7' })).data.error.code, 'busy');
     const mid = (await c.get(`/api/chats/${ch.id}`)).data;
     assert.equal(mid.run.id, r.data.runId);
     const ev = await c.sse(`/api/runs/${r.data.runId}/events`);
@@ -236,19 +433,19 @@ describe('chats and runs', () => {
   });
   it('edits a user message, regenerates and continues a cut reply', async () => {
     const ch = (await c.post('/api/chats', {})).data.chat;
-    const a = await ask(c, ch.id, 'first question', { model: 'quartz-1.6' });
-    await ask(c, ch.id, 'second question', { model: 'quartz-1.6' });
-    const ed = await c.post(`/api/chats/${ch.id}/messages/${a.r?.id || a.data.userMessage.id}/edit`, { text: 'first question, edited', model: 'quartz-1.6' });
+    const a = await ask(c, ch.id, 'first question', { model: 'quartz-1.7' });
+    await ask(c, ch.id, 'second question', { model: 'quartz-1.7' });
+    const ed = await c.post(`/api/chats/${ch.id}/messages/${a.r?.id || a.data.userMessage.id}/edit`, { text: 'first question, edited', model: 'quartz-1.7' });
     assert.equal(ed.status, 201);
     await c.sse(`/api/runs/${ed.data.runId}/events`);
     const after = (await c.get(`/api/chats/${ch.id}`)).data.messages;
     assert.equal(after.length, 2);
     assert.equal(after[0].edited, true);
     assert.match(after[0].text, /edited/);
-    const rg = await c.post(`/api/chats/${ch.id}/regenerate`, { model: 'quartz-1.6' });
+    const rg = await c.post(`/api/chats/${ch.id}/regenerate`, { model: 'quartz-1.7' });
     assert.equal(rg.status, 201);
     await c.sse(`/api/runs/${rg.data.runId}/events`);
-    const cut = await ask(c, ch.id, 'cut this [[cut]]', { model: 'quartz-1.6' });
+    const cut = await ask(c, ch.id, 'cut this [[cut]]', { model: 'quartz-1.7' });
     assert.equal(cut.message.truncated, true);
     const cont = await c.post(`/api/chats/${ch.id}/continue`);
     assert.equal(cont.status, 201);
@@ -259,7 +456,7 @@ describe('chats and runs', () => {
   });
   it('searches the web when the question needs fresh facts and lists sources', async () => {
     const ch = (await c.post('/api/chats', {})).data.chat;
-    const r = await ask(c, ch.id, 'What is the latest news about the mock topic?', { model: 'quartz-1.6' });
+    const r = await ask(c, ch.id, 'What is the latest news about the mock topic?', { model: 'quartz-1.7' });
     assert.equal(r.message.status, 'done');
     assert.ok(r.message.sources.length >= 1);
     assert.equal(r.message.sources[0].n, 1);
@@ -267,7 +464,7 @@ describe('chats and runs', () => {
   });
   it('renames, pins, exports, shares and deletes', async () => {
     const ch = (await c.post('/api/chats', {})).data.chat;
-    await ask(c, ch.id, 'share me please', { model: 'quartz-1.6' });
+    await ask(c, ch.id, 'share me please', { model: 'quartz-1.7' });
     const p = await c.patch(`/api/chats/${ch.id}`, { title: 'My renamed chat', pinned: true });
     assert.equal(p.data.chat.title, 'My renamed chat');
     const list = (await c.get('/api/chats')).data.chats;
@@ -301,7 +498,7 @@ describe('files and attachments', () => {
     assert.equal(up.status, 201);
     assert.equal(up.data.file.kind, 'text');
     assert.ok(up.data.file.chars > 1000);
-    const r = await ask(c, chat.id, 'summarise the attached notes', { model: 'quartz-1.6', attachments: [up.data.file.id] });
+    const r = await ask(c, chat.id, 'summarise the attached notes', { model: 'quartz-1.7', attachments: [up.data.file.id] });
     assert.equal(r.message.status, 'done');
     assert.match(r.message.text, /notes\.txt/);
     const t = await c.get(`/api/files/${up.data.file.id}/text`);
@@ -311,12 +508,12 @@ describe('files and attachments', () => {
     const up = await c.call('POST', `/api/files?name=photo.png&mime=image/png`, png, { 'Content-Type': 'application/octet-stream' });
     assert.equal(up.data.file.kind, 'image');
     assert.equal(up.data.file.w, 1);
-    const r = await ask(c, chat.id, 'what is in this picture?', { model: 'quartz-1.6', attachments: [up.data.file.id] });
+    const r = await ask(c, chat.id, 'what is in this picture?', { model: 'quartz-1.7', attachments: [up.data.file.id] });
     assert.match(r.message.text, /I can see: 1/);
     const f1 = await c.call('POST', `/api/files?name=${encodeURIComponent('clip @ 0:05.png')}&mime=image/png&group=v1&at=5&label=clip.mp4`, png, { 'Content-Type': 'application/octet-stream' });
     const f2 = await c.call('POST', `/api/files?name=${encodeURIComponent('clip @ 0:10.png')}&mime=image/png&group=v1&at=10&label=clip.mp4`, png, { 'Content-Type': 'application/octet-stream' });
     assert.equal(f2.data.file.at, 10);
-    const rv = await ask(c, chat.id, 'describe the video', { model: 'quartz-1.6', attachments: [f1.data.file.id, f2.data.file.id] });
+    const rv = await ask(c, chat.id, 'describe the video', { model: 'quartz-1.7', attachments: [f1.data.file.id, f2.data.file.id] });
     assert.match(rv.message.text, /I can see: 2/);
     assert.match(rv.message.text, /video frame at 0:05 of "clip\.mp4"/);
   });
@@ -330,14 +527,14 @@ describe('files and attachments', () => {
     for (let i = 0; i < 12; i++) await add(`f${i}.png`, `at=${i + 0.3}&label=walk.mp4&mime=image/png`, png);
     await add('walk.wav', 'mime=audio/wav&transcribe=1', Buffer.from('mock speech'));
     await add('walk.mp4', 'mime=video/mp4', Buffer.from('mock video'));
-    const r = await ask(c, chat.id, 'Describe my clip', { model: 'quartz-1.6', attachments: ids });
+    const r = await ask(c, chat.id, 'Describe my clip', { model: 'quartz-1.7', attachments: ids });
     assert.match(r.message.text, /I can see: 12/);
     assert.match(r.message.text, /0:11\.3 of "walk.mp4"/);
     const doc = (await c.get(`/api/chats/${chat.id}`)).data;
     assert.equal(doc.messages.at(-2).attachments.length, 14);
     assert.equal(doc.messages.at(-2).attachments[12].transcript, true);
     assert.match((await c.get(`/api/files/${ids[12]}/text`)).data.text, /\[0:05\] This is a mock transcription/);
-    const follow = await ask(c, chat.id, 'And at the end?', { model: 'quartz-1.6' });
+    const follow = await ask(c, chat.id, 'And at the end?', { model: 'quartz-1.7' });
     assert.match(follow.message.text, /I can see: 12/);
     const bad = await c.post(`/api/chats/${chat.id}/messages`, { text: 'Too many', attachments: Array(61).fill(ids[0]) });
     assert.equal(bad.data.error.code, 'too_many_parts');
@@ -360,7 +557,7 @@ describe('projects', () => {
   let first;
   before(async () => { chat = (await c.post('/api/chats', {})).data.chat; });
   it('turns the reply into project files and a live preview', async () => {
-    const r = await ask(c, chat.id, 'Create a small page with a click counter', { model: 'quartz-1.6' });
+    const r = await ask(c, chat.id, 'Create a small page with a click counter', { model: 'quartz-1.7' });
     assert.equal(r.message.status, 'done');
     assert.match(r.message.text, /⟦cairn\|created\|index\.html\|/);
     assert.ok(!r.message.text.includes('<cairn_file'));
@@ -384,7 +581,7 @@ describe('projects', () => {
   });
   it('applies precise edits to one file and leaves the others alone', async () => {
     const before = (await c.get(`/api/chats/${chat.id}/project/file?path=style.css`)).data.content;
-    const r = await ask(c, chat.id, 'Change the heading please', { model: 'quartz-1.6' });
+    const r = await ask(c, chat.id, 'Change the heading please', { model: 'quartz-1.7' });
     assert.match(r.message.text, /⟦cairn\|edited\|index\.html\|/);
     assert.equal((await c.get(`/api/chats/${chat.id}/project/file?path=style.css`)).data.content, before);
     assert.match((await c.get(`/api/chats/${chat.id}/project/file?path=index.html`)).data.content, /Hello, edited/);
@@ -395,7 +592,7 @@ describe('projects', () => {
     assert.equal(dd.removed, 1);
   });
   it('repairs a failed edit automatically', async () => {
-    const r = await ask(c, chat.id, 'Fix the heading [[bad-edit]]', { model: 'quartz-1.6' });
+    const r = await ask(c, chat.id, 'Fix the heading [[bad-edit]]', { model: 'quartz-1.7' });
     assert.equal(r.message.status, 'done');
     assert.match(r.message.text, /Hello again|⟦cairn\|failed\|index\.html/);
     assert.ok(r.events.some(e => e.event === 'pass'));
@@ -422,10 +619,10 @@ describe('projects', () => {
     assert.equal((await c.put(`/api/chats/${chat.id}/project/file`, { path: '../evil.js', content: 'x' })).status, 400);
   });
   it('rolls the project back when a reply is regenerated', async () => {
-    await ask(c, chat.id, 'Change the heading again', { model: 'quartz-1.6' });
+    await ask(c, chat.id, 'Change the heading again', { model: 'quartz-1.7' });
     const v1 = (await c.get(`/api/chats/${chat.id}/project/file?path=index.html`)).data.content;
     assert.match(v1, /Hello, edited/);
-    const rg = await c.post(`/api/chats/${chat.id}/regenerate`, { model: 'quartz-1.6' });
+    const rg = await c.post(`/api/chats/${chat.id}/regenerate`, { model: 'quartz-1.7' });
     await c.sse(`/api/runs/${rg.data.runId}/events`);
     assert.match((await c.get(`/api/chats/${chat.id}/project/file?path=index.html`)).data.content, /Hello, edited/);   // re-applied exactly once
   });
@@ -449,6 +646,7 @@ describe('voice, notifications and housekeeping', () => {
     await fetch(`${srv.mock}/_reset`);
     const v = (await c.get('/api/voices')).data;
     assert.equal(v.available, true);
+    assert.equal(v.model, undefined);
     assert.deepEqual(v.voices.map(x => [x.name, x.gender, x.id]), [
       ['Ethan', 'male', '536d3a5e000945adb7038665781a4aca'],
       ['Laura', 'female', 'e3cd384158934cc9a01029cd7d278634']
@@ -478,6 +676,7 @@ describe('voice, notifications and housekeeping', () => {
     const r = await c.call('POST', '/api/asr?lang=en', Buffer.alloc(5000, 1), { 'Content-Type': 'audio/webm' });
     assert.equal(r.status, 200);
     assert.match(r.data.text, /mock/i);
+    assert.equal(r.data.provider, undefined);
   });
   it('accepts push subscriptions and exposes the VAPID key', async () => {
     const k = (await c.get('/api/push/key')).data.key;
@@ -498,7 +697,7 @@ describe('voice, notifications and housekeeping', () => {
     const b = new Client(srv.base);
     await b.post('/api/auth/login', { username: 'bob', password: PW });
     const ch = (await b.post('/api/chats', {})).data.chat;
-    await ask(b, ch.id, 'hello bob', { model: 'quartz-1.6' });
+    await ask(b, ch.id, 'hello bob', { model: 'quartz-1.7' });
     assert.equal((await b.del('/api/me', { password: 'wrong' })).status, 403);
     assert.equal((await b.del('/api/me', { password: PW })).status, 200);
     assert.equal((await b.get('/api/me')).status, 401);

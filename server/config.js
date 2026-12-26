@@ -130,6 +130,9 @@ export const cfg = {
 
 export const providers = readJson('providers.json');
 export const modelsConfig = readJson('models.json');
+// Existing local configurations only opt into the archive by listing the versions they want.
+export const generationProfiles = Array.isArray(modelsConfig.previousGenerations) && modelsConfig.previousGenerations.length
+  ? readJson('generations.json').models : [];
 export const voicesConfig = readJson('voices.json');
 export const plansConfig = readJson('plans.json');
 

@@ -59,3 +59,5 @@
 @media (max-height: 560px) { .lv-orb { width: 132px; height: 132px; } .lv-orb .logo { width: 72px; height: 72px; } .lv-ring { inset: 26px; } .lv-ring.r2 { inset: 12px; } }
 @media (prefers-reduced-motion: reduce) { .lv-ring, .lv-orb .logo { transition: none; } .lv-ring { animation: none !important; } }
 :root[data-perf="low"] .lv-ring { animation: none !important; transition: none; }
+.vm[data-state="recording"][data-interim="1"] .vm-text {display:block;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vm[data-state="recording"][data-interim="1"] .vm-wave {display:none}

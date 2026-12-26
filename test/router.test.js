@@ -35,7 +35,9 @@ before(async () => {
       const step = q.length > 1 ? q.shift() : q[0];
       if (step.status) { res.writeHead(step.status, { 'Content-Type': 'application/json', ...(step.headers || {}) }); res.end(JSON.stringify(step.body || {})); return; }
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: step.text || 'ok' } }] })}\n\n`);
+      if (step.prefix) res.write(`data: ${JSON.stringify({choices:[{delta:{content:step.prefix}}]})}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: step.delta || {content: step.text ?? 'ok'} }] })}\n\n`);
+      if (step.cut) return res.end();
       res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
       res.end('data: [DONE]\n\n');
     });
@@ -113,5 +115,39 @@ describe('route()', () => {
     script.set('gone-a', [{ status: 404, body: { error: { message: 'models/gone-a is not found' } } }]);
     const r = await route({ model: chain(entry('google', 'gone-a'), entry('groq', 'gone-b')), plan, build: build() });
     assert.equal(r.route.model, 'gone-b');
+  });
+});
+
+describe('provider completion boundary',()=>{
+  for (const [name,step] of Object.entries({empty:{text:''},thought:{delta:{reasoning_content:'private'}},cut:{text:'half',cut:true},openTag:{text:'<think>private'}}))
+    it('rejects '+name,async()=>{
+      script.set(name,[step]);
+      const shown=[];
+      const e=await failureOf(chain(entry('google',name)),{hooks:{onText:t=>shown.push(t)}});
+      assert.ok(e instanceof LlmError);
+      assert.ok(!shown.join('').includes('private'));
+      if (name==='cut') assert.equal(e.partial,true);
+    });
+  it('keeps leading whitespace split over SSE events',async()=>{
+    script.set('indent',[{prefix:'\n    ',text:'return answer'}]);
+    const r=await route({model:chain(entry('google','indent')),plan,build:build()});
+    assert.equal(r.text,'\n    return answer');
+  });
+});
+describe('routing controls',()=>{
+  it('uses the configured speciality and reports the actual output budget',async()=>{
+    const model=chain(entry('google','ordinary'),entry('groq','special',{skills:['code'],maxOutput:300}));
+    const r=await route({model,plan:{...plan,intent:'code'},build:build()});
+    assert.equal(r.route.model,'special');
+    assert.equal(r.route.maxTokens,300);
+    assert.ok(r.route.capped);
+    assert.ok(await failureOf(model,{plan:{...plan,intent:'code',strict:true}}));
+  });
+  it('never sends a request outside the permitted providers',async()=>{
+    const model=chain(entry('google','restricted'),entry('groq','permitted'));
+    const r=await route({model,plan:{...plan,providers:['groq']},build:build()});
+    assert.equal(r.route.model,'permitted'); assert.ok(r.route.fallback);
+    assert.ok(await failureOf(model,{plan:{...plan,providers:[]}}));
+    assert.ok(!calls.includes('google/restricted'));
   });
 });

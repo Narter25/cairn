@@ -8,8 +8,8 @@ import { createComposer } from './composer.js';
 import { startNewChat } from './chat.js';
 
 register({
-  en: { 'home.privacy': 'External AI providers receive chat content. Keep passwords, keys and confidential data out of messages and files.' },
-  ru: { 'home.privacy': 'Внешние ИИ-сервисы получают содержимое чата. Не отправляйте пароли, ключи и конфиденциальные данные в сообщениях и файлах.' }
+  en: { 'home.privacy': 'Messages and files may be processed externally. Keep passwords and private data out of chats.' },
+  ru: { 'home.privacy': 'Данные чата могут обрабатываться вне Cairn. Не отправляйте пароли и личные данные.' }
 });
 
 const GREET_KEY = 'cairn.greet';        // id of the greeting shown the last time, so the next showing is a different one
@@ -59,5 +59,5 @@ export function mountHome(slot) {
     on('tick', paint), onLang(paint), on('user', paint), on('chats', () => { if (S.chatsLoaded) stopWaiting(); }),
     on('composer:fill', ({ text, chatId } = {}) => { if (chatId) return; composer.setText(text ?? ''); composer.focus(); })
   ];
-  return { destroy() { clearTimeout(giveUp); offs.forEach(f => f()); composer.destroy(); root.remove(); } };
+  return { openModels: composer.openModels, destroy() { clearTimeout(giveUp); offs.forEach(f => f()); composer.destroy(); root.remove(); } };
 }

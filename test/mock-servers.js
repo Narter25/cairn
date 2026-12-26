@@ -50,11 +50,11 @@ const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter(p
 
 function plan(body, provider) {
   const msgs = body.messages || [];
-  const sys = textOf(msgs[0]?.content);
+  const sys = textOf(msgs[0]?.content) + '\n' + msgs.filter(m=>m.role==='user').map(m=>textOf(m.content)).join('\n');
   const last = msgs[msgs.length - 1];
   const lastText = textOf(last?.content);
   const user = [...msgs].reverse().find(m => m.role === 'user');
-  const userText = textOf(user?.content);
+  const userText = textOf(user?.content).split('Current request:\n').at(-1);
   const images = Array.isArray(user?.content) ? user.content.filter(p => p.type === 'image_url').length : 0;
   const ru = hasCyr(userText);
   const out = { chunks: [], reasoning: '', finish: 'stop', delay: 18 };
@@ -82,9 +82,14 @@ function plan(body, provider) {
   const inProject = /<project version=/.test(sys);
   const protocol = /# Delivering software as project files/.test(sys);
 
+  if (protocol && sys.includes('[[syntax-repair]]')) {
+    const fixed=lastText.includes('could not be applied');
+    return {...out,delay:1,text:'<cairn_file path="sample.js">\n'+(fixed?'const valid = 1;':'const invalid = ;')+'\n</cairn_file>'};
+  }
+  if (userText.includes('[[source-cut]]')) return {...out,delay:1,finish:'length',text:'From [1] the answer is'};
   // ── repair pass: the server reports failed operations ──
   if (/could not be applied/.test(lastText)) {
-    return { ...out, text: `Fixing it.\n\n<cairn_edit path="index.html">\n<<<<<<< SEARCH\n<h1>${heading}</h1>\n=======\n<h1>Hello again</h1>\n>>>>>>> REPLACE\n</cairn_edit>\n\nThe heading is updated.` };
+    return { ...out, text: `Fixing it.\n\n<cairn_edit path="index.html">\n<<<<<<< SEARCH\n<h1>${heading}</h1>\n=======\n<h1>Hello again</h1>\n>>>>>>> REPLACE\n</cairn_edit>\n\nThe heading is updated to Hello again.` };
   }
   // ── continue after a cut ──
   if (/Your previous reply was cut off/.test(lastText)) return { ...out, text: ' …and here is the rest of the answer, finished properly.' };
@@ -161,6 +166,12 @@ export function startMocks(port = 9100) {
         const body = JSON.parse((await readBody(req)).toString('utf8'));
         const provider = m[1];
         const p = plan(body, provider);
+        const start = body.messages[0].content.match(/<cairn_batch id="[\w-]+">/)?.[0];
+        if (start && p.text?.includes('<cairn_')) {
+          const i=p.text.indexOf('<cairn_'), j=p.text.lastIndexOf('</cairn_');
+          const end = p.finish==='length'?p.text.length:p.text.indexOf('>',j)+1;
+          p.text=p.text.slice(0,i)+start+'\n'+p.text.slice(i,end)+'\n</cairn_batch>'+p.text.slice(end);
+        }
         log.push({ provider, model: body.model, effort: body.reasoning_effort || body.reasoning?.effort || body.thinking?.type || null, messages: body.messages.length, stream: !!body.stream, auth: req.headers.authorization ? 'yes' : 'no', t: Date.now(), failed: p.status || null });
         if (p.status) return send(p.status, { error: { message: p.status === 429 ? 'Rate limit reached for requests. Please try again in 2s.' : p.echoKey ? `Incorrect API key provided: ${String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')}. Find your key at https://example.com/keys` : 'mock failure', code: p.status } }, p.status === 429 ? { 'Retry-After': '2' } : {});
         if (!body.stream) return send(200, { id: 'x', model: body.model, choices: [{ index: 0, message: { role: 'assistant', content: p.text }, finish_reason: p.finish || 'stop' }], usage: { prompt_tokens: 50, completion_tokens: 20 } });

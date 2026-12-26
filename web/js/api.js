@@ -167,6 +167,7 @@ export function userStream(handlers = {}) {
   const parse = (fn) => (ev) => { let d = null; try { d = JSON.parse(ev.data); } catch { return; } try { fn?.(d); } catch (e) { console.error('[sse handler]', e); } };
   const connect = () => {
     if (closed) return;
+    if (es && es.readyState!==EventSource.CLOSED) return;
     es = new EventSource('/api/stream');
     es.onopen = () => { handlers.state?.(wasDown ? 'reopened' : 'open'); wasDown = false; };
     for (const name of ['hello', 'chat', 'chat-deleted', 'run', 'quota', 'billing']) es.addEventListener(name, parse(handlers[name]));
@@ -179,8 +180,11 @@ export function userStream(handlers = {}) {
       }
     };
   };
+  const resume=()=>{ if (!closed && es?.readyState!==EventSource.OPEN) { es?.close(); wasDown=true; connect(); } };
+  window.addEventListener('cairn-resume',resume);
+  window.addEventListener('online',resume);
   connect();
-  return { close() { closed = true; try { es?.close(); } catch { /* ignore */ } } };
+  return { close() { window.removeEventListener('online',resume); window.removeEventListener('cairn-resume',resume); closed = true; try { es?.close(); } catch { /* ignore */ } } };
 }
 
 // ───────────── presence (lets the server decide whether to send a notification) ─────────────

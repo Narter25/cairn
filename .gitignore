@@ -33,3 +33,5 @@ android/app/build/
 *.apk
 *.aab
 .idea/
+paired-*.json
+visual-check-*/

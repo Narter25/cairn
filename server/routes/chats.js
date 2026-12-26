@@ -16,24 +16,32 @@ const need = (c) => {
 };
 
 export async function removeChat(uid, id) {
-  await runs.abortChat(uid, id);
-  const doc = chats.chatDoc(uid, id);
-  const ids = new Set();
-  for (const m of doc.data.messages) for (const a of m.attachments || []) ids.add(a.id);
-  await chats.deleteChat(uid, id);
-  await deleteProject(uid, id);
-  for (const fid of ids) await files.removeFile(uid, fid);
+  const meta = chats.getMeta(uid,id);
+  if (!meta || meta.deleting) throw notFound('Chat not found');
+  meta.deleting = true;
+  try {
+    await runs.abortChat(uid,id);
+    await chats.deleteChat(uid,id);
+    await deleteProject(uid,id);
+    // Shared attachments are collected only after the grace period.
+  } finally { delete meta.deleting; }
   runs.emitChatDeleted(uid, id);
 }
 
 export function register(R) {
   // ── list / create ──
+  R.get('/api/history',(req,res,c)=>json(res,200,{hits:chats.searchHistory(c.user.id,new URL(req.url,'http://localhost').searchParams.get('q'))}));
+  R.post('/api/chats/:id/branches/:branch', async (req,res,c)=>{
+    await runs.switchBranch(c.user.id,need(c),c.params.branch);
+    json(res,200,{ok:true});
+  });
   R.get('/api/chats', (req, res, c) => json(res, 200, { chats: chats.listChats(c.user.id).map(chats.publicChat) }));
 
   R.post('/api/chats', async (req, res, c) => {
     rateLimitOrThrow(`newchat:${c.user.id}`, 60, 600_000);
     const b = await readJson(req, 5_000);
-    const meta = chats.createChat(c.user.id, { title: typeof b.title === 'string' ? b.title.trim() : '', model: typeof b.model === 'string' ? b.model : null, effort: typeof b.effort === 'string' ? b.effort : null });
+    const meta = chats.createChat(c.user.id, { workspace:String(b.workspace || '').trim().slice(0,80),temporary:b.temporary===true,title: typeof b.title === 'string' ? b.title.trim() : '', model: typeof b.model === 'string' ? b.model : null, effort: typeof b.effort === 'string' ? b.effort : null });
+    await chats.syncIndex(c.user.id);
     json(res, 201, { chat: chats.publicChat(meta) });
   });
 
@@ -44,7 +52,7 @@ export function register(R) {
     if (meta.unread) { meta.unread = false; chats.saveIndex(c.user.id); }
     const rid = runs.activeRunId(c.user.id, meta.id);
     const project = meta.project || projectExists(c.user.id, meta.id) ? (() => { const p = getProject(c.user.id, meta.id); return { version: p.version, files: p.list() }; })() : null;
-    json(res, 200, { chat: chats.publicChat(meta), messages: doc.data.messages, run: rid ? { id: rid } : null, project });
+    json(res, 200, { chat: chats.publicChat(meta), branches:chats.branchList(doc.data),branch:doc.data.branch || "main",messages: doc.data.messages.map(chats.visibleMessage), run: rid ? { id: rid } : null, project });
   });
 
   R.patch('/api/chats/:id', async (req, res, c) => {
@@ -53,8 +61,9 @@ export function register(R) {
     if (b.title !== undefined) {
       const t = String(b.title).replace(/\s+/g, ' ').trim().slice(0, 120);
       if (!t) throw bad('bad_title', 'The name cannot be empty');
-      meta.title = t; meta.auto = false; meta.titled = true;
+      meta.title = t; meta.auto = false; meta.titled = true; meta.manualTitle=true;
     }
+    if (!meta.temporary && typeof b.workspace==='string') meta.workspace=b.workspace.trim().slice(0,80);
     if (b.pinned !== undefined) { meta.pinned = !!b.pinned; meta.pinnedAt = meta.pinned ? Date.now() : 0; }
     chats.saveIndex(c.user.id);
     json(res, 200, { chat: chats.publicChat(meta) });
@@ -90,22 +99,29 @@ export function register(R) {
   });
 
   // ── sharing (read-only link) ──
-  R.post('/api/chats/:id/share', (req, res, c) => {
+  R.post('/api/chats/:id/share', async (req, res, c) => {
     const meta = need(c);
-    const token = chats.setShare(c.user.id, meta.id);
+    if (meta.temporary) throw bad('temporary','Temporary chats cannot be shared');
+    const token = chats.setShare(c.user.id,meta.id,await readJson(req,50000));
+    await chats.syncShares(); await chats.syncIndex(c.user.id);
     runs.emitChatUpdated(c.user.id, meta);
     // PUBLIC_URL wins when the owner set it (tunnel / domain); otherwise the link points at the address the person is using right now.
     json(res, 200, { token, url: `${cfg.publicUrlSet ? cfg.publicUrl : requestOrigin(req)}/s/${token}` });
   });
-  R.delete('/api/chats/:id/share', (req, res, c) => {
+  R.delete('/api/chats/:id/share', async (req, res, c) => {
     const meta = need(c);
     chats.clearShare(c.user.id, meta.id);
+    await chats.syncShares(); await chats.syncIndex(c.user.id);
     runs.emitChatUpdated(c.user.id, meta);
     json(res, 200, { ok: true });
   });
   R.get('/api/shared/:token', (req, res, c) => {
     const s = chats.findShare(c.params.token);
     if (!s) throw notFound('This link is no longer available');
+    if (s.snapshot) {
+      const {title,updatedAt,messages} = s.snapshot;
+      return json(res,200,{app:brand,chat:{title,updatedAt},messages,project:null},{'Cache-Control':'no-store'});
+    }
     const doc = chats.chatDoc(s.uid, s.id);
     const p = s.meta.project ? getProject(s.uid, s.id) : null;
     json(res, 200, {
@@ -118,6 +134,7 @@ export function register(R) {
   R.get('/api/shared/:token/file', (req, res, c) => {
     const s = chats.findShare(c.params.token);
     if (!s) throw notFound('This link is no longer available');
+    if (s.snapshot) throw notFound('No shared files');
     const p = getProject(s.uid, s.id);
     const path = c.query.get('path') || '';
     const text = p.text(path);

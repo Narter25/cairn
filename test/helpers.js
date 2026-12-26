@@ -18,8 +18,20 @@ export function freePort() {
 }
 
 export async function startServer({ env = {}, port = null } = {}) {
-  port ||= await freePort();
-  // the mock services use port+1000: make sure it is free as well
+  // Two listeners need a free pair. Probe the mock port as well.
+  if (!port) {
+    for (let attempt=0;attempt<30;attempt++) {
+      const first=await freePort();
+      if (first>64535) continue;
+      const available=await new Promise(resolve=>{
+        const socket=net.createServer();
+        socket.once('error',()=>resolve(false));
+        socket.listen(first+1000,'127.0.0.1',()=>socket.close(()=>resolve(true)));
+      });
+      if (available) { port=first; break; }
+    }
+    if (!port) throw new Error('No free test port pair');
+  }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cairn-test-'));
   const child = spawn(process.execPath, [path.join(ROOT, 'tools/dev-mock.js'), String(port), dir], { env: { ...process.env, DATA_KEY_FILE: '', CAPTCHA_MODE: 'off', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';

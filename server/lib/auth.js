@@ -52,7 +52,7 @@ export const onUserDeleted = (fn) => deleteHooks.push(fn);
 
 export const DEFAULT_SETTINGS = {
   lang: 'en', theme: 'auto', glass: true, chatBackground: true, voiceId: null, voiceName: null, voiceSpeed: 1,
-  notifyPush: true, notifySound: true, model: 'quartz-1.6', effort: 'auto', autoSearch: true,
+  notifyPush: true, notifySound: true, model: 'quartz-1.7', effort: 'auto', autoSearch: true,
   perf: 'auto', voiceAutoSend: true, enterSends: 'auto', replyFont: 'serif'
 };
 const SETTING_RULES = {
@@ -68,7 +68,12 @@ const SETTING_RULES = {
   model: (v) => typeof v === 'string' && /^[a-z0-9_.-]{2,32}$/.test(v),
   effort: (v) => ['auto', 'low', 'medium', 'high', 'max'].includes(v),
   autoSearch: (v) => typeof v === 'boolean',
+  instructions:v=>typeof v==='string' && v.length<=3000,
+  memory:v=>typeof v==='string' && v.length<=6000,
+  providers:v=>v===null || (Array.isArray(v)&&v.length<=30&&v.every(x=>typeof x==='string'&&/^[a-z0-9_-]{1,40}$/.test(x))),
+  strict:v=>typeof v==='boolean',research:v=>typeof v==='boolean',semantic:v=>typeof v==='boolean',autoTest:v=>typeof v==='boolean',
   perf: (v) => ['auto', 'on', 'off'].includes(v),                 // on = reduced effects (no blur), off = full effects
+  interimVoice:v=>typeof v==='boolean',
   voiceAutoSend: (v) => typeof v === 'boolean',                    // send a voice message right after it was transcribed
   enterSends: (v) => ['auto', 'on', 'off'].includes(v),            // Enter sends (auto = on desktop, off on touch screens)
   replyFont: (v) => ['serif', 'sans'].includes(v)                  // typeface of the assistant's replies
@@ -152,6 +157,28 @@ export const findByEmail = (e) => getUser(byEmail.get(String(e).toLowerCase()));
 export const findByIdentifier = (s) => findByUsername(s) || findByEmail(s);
 export const allUsers = () => Object.values(usersDoc.data.users);
 
+// Run before accepting requests. Record each enabled family's upgrade only after
+// all chat indices have committed. A failed boot is safe to retry. Once committed,
+// a manual choice of 1.6 must survive subsequent restarts.
+export async function upgradeSelections17(models, upgradeIndex) {
+  const done = new Set(usersDoc.data.selectionUpgrades17 || []);
+  const moves = new Map();
+  for (const m of models) {
+    if (m.version === '1.7' && m.family && !done.has(m.family)) {
+      moves.set(m.family + '-1.6',m.id);
+      done.add(m.family);
+    }
+  }
+  if (!moves.size) return;
+  const users = {...usersDoc.data.users};
+  for (const user of Object.values(users)) {
+    await upgradeIndex(user.id,moves);
+    const model = moves.get(user.settings?.model);
+    if (model) users[user.id] = {...user,settings:{...user.settings,model}};
+  }
+  await usersDoc.replace({...usersDoc.data,users,selectionUpgrades17:[...done]});
+}
+
 // ───────────── challenges (codes e-mailed to the user) ─────────────
 const CODE_TTL = 15 * 60_000;
 function issueCode(key, resendGapMs = 45_000) {
@@ -210,9 +237,27 @@ export function sessionFromReq(req) {
   return { user, hash: h, token };
 }
 export function clearSessionCookie(res) { setCookie(res, COOKIE, '', { maxAge: 0 }); }
-export function destroySession(hash) { delete sessionsDoc.data.s[hash]; sessionsDoc.save(); }
+const streams=new Map();
+export function trackStream(req,res) {
+  const session=sessionFromReq(req);
+  if (!session) { res.end(); return; }
+  const key=session.hash;
+  const set=streams.get(key) || new Set();
+  set.add(res); streams.set(key,set);
+  const check=setInterval(()=>{
+    const current=sessionsDoc.data.s[key];
+    if (!current || current.exp<=Date.now()) res.end();
+  },60000);
+  check.unref();
+  res.once('close',()=>{clearInterval(check); set.delete(res); if(!set.size) streams.delete(key);});
+}
+export function destroySession(hash) {
+  for (const res of streams.get(hash)||[]) res.end();
+  streams.delete(hash);
+  delete sessionsDoc.data.s[hash]; sessionsDoc.save();
+}
 export function destroyUserSessions(uid, exceptHash = null) {
-  for (const [h, s] of Object.entries(sessionsDoc.data.s)) if (s.uid === uid && h !== exceptHash) delete sessionsDoc.data.s[h];
+  for (const [h, s] of Object.entries(sessionsDoc.data.s)) if (s.uid === uid && h !== exceptHash) destroySession(h);
   sessionsDoc.save();
 }
 export function listSessions(uid, currentHash) {
@@ -432,7 +477,7 @@ export async function updateProfile(user, patch) {
 export function updateSettings(user, patch) {
   user.settings = { ...DEFAULT_SETTINGS, ...(user.settings || {}) };
   for (const [k, v] of Object.entries(patch || {})) {
-    const rule = SETTING_RULES[k];
+    const rule = Object.hasOwn(SETTING_RULES,k) && SETTING_RULES[k];
     if (!rule) continue;
     if (!rule(v)) throw bad('bad_setting', `Invalid value for ${k}`);
     user.settings[k] = v;
@@ -494,4 +539,4 @@ export function adminVerifyEmail(user) {
   if (user.pendingEmail) { user.email = user.pendingEmail; user.pendingEmail = null; }
   user.emailVerified = true; usersDoc.save(); reindex();
 }
-export const flushAuth = () => Promise.all([usersDoc.flush(), sessionsDoc.flush(), challengeDoc.flush()]);
+export const flushAuth = () => Promise.all([usersDoc,sessionsDoc,challengeDoc].map(d=>d.flush({strict:true})));

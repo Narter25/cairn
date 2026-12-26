@@ -27,7 +27,8 @@ function walk(dir, rel = '') {
 export function describeShell(webRoot) {
   const app = []; const files = []; const appHash = []; const fileHash = [];
   for (const rel of walk(webRoot)) {
-    if (rel === 'sw.js') continue;
+    // The one-time film is fetched only by the release dialog. Keep it off the PWA install path.
+    if (rel === 'sw.js' || /^media\/cairn-17\.(mp4|webm|jpg)$/.test(rel)) continue;
     const url = rel === 'index.html' ? '/' : `/${rel}`;
     const data = fs.readFileSync(path.join(webRoot, rel));
     if (/^(fonts|icons)\//.test(rel)) { files.push(url); fileHash.push(rel, data); } else { app.push(url); appHash.push(rel, data); }

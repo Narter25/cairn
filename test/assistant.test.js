@@ -8,7 +8,7 @@ import { planTurn } from '../server/lib/plan.js';
 import { excerpt, makeBuilder, renderProject } from '../server/lib/context.js';
 import { timedTranscript } from '../server/lib/voice.js';
 
-const model = { name: 'Quartz', version: '1.6', efforts: ['auto', 'low', 'medium', 'high'] };
+const model = { name: 'Quartz', version: '1.7', efforts: ['auto', 'low', 'medium', 'high'] };
 describe('Adaptive effort', () => {
   it('reproduces the shipped weights with the offline trainer', () => {
     const w = execFileSync(process.execPath, ['tools/train-effort.js'], { encoding: 'utf8' }).trim();

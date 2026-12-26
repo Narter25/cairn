@@ -19,7 +19,7 @@ export function normPath(p) {
   const parts = s.split('/');
   if (parts.length > 12) return null;
   for (const seg of parts) {
-    if (!seg || seg === '.' || seg === '..' || seg.length > 100) return null;
+    if (Object.hasOwn(Object.prototype,seg) || !seg || seg === '.' || seg === '..' || seg.length > 100) return null;
   }
   if (parts[0].toLowerCase() === '.git') return null;
   return s;
@@ -228,15 +228,32 @@ const LANG_BY_EXT = {
 export const langOf = (path) => LANG_BY_EXT[(path.split('.').pop() || '').toLowerCase()] || 'text';
 
 /** How consecutive passes of one reply are joined (continue / repair passes). The server and the client use this same function. */
-export function joinText(a, b) {
-  if (!a) return b || '';
-  if (!b) return a;
-  if (((a.match(/```/g) || []).length % 2) === 1) return `${a.replace(/\s+$/, '')}\n${b.replace(/^\n+/, '')}`;
-  if (/[\p{L}\p{N},]$/u.test(a) && /^[\p{Ll}\p{N}(]/u.test(b)) return `${a} ${b}`;
-  return `${a.replace(/\s+$/, '')}\n\n${b.replace(/^\s+/, '')}`;
+export function joinText(a,b) { return (a || '') + (b || ''); }
+export function liveDisplay(base,raw,{projectMode=false}={}) {
+  if (projectMode) raw = (raw || '').replace(/^<cairn_batch id="[a-zA-Z0-9_-]+">\r?\n[\s\S]*$/m,'…');
+  return joinText(base,raw);
 }
 
-/** The text a running reply displays so far: previous passes + the current pass parsed for file operations. */
-export function liveDisplay(base, raw, { projectMode = false } = {}) {
-  return joinText(base || '', parseReply(raw || '', { streaming: true, allowFences: !!projectMode }).display);
+// Only the complete per-turn envelope may authorize file operations.
+export function batchReply(raw,nonce,results=null) {
+  const ordinary = {ops:[],display:raw,truncated:false};
+  if (!nonce) return ordinary;
+  const start = `<cairn_batch id="${nonce}">`;
+  const end = '</cairn_batch>';
+  const lines = raw.replace(/\r\n/g,'\n').split('\n');
+  const i = lines.indexOf(start), j = lines.indexOf(end);
+  if (i<0 || lines.lastIndexOf(start)!==i) return ordinary;
+  const lead = lines.slice(0,i).join('\n');
+  if (/[`~]{3}|<cairn_|`/.test(lead)) return ordinary;
+  if (j<=i || lines.lastIndexOf(end)!==j || /<\/?cairn_/.test(lines.slice(j+1).join('\n')))
+    return {...ordinary,truncated:true};
+  const block = lines.slice(i+1,j).join('\n');
+  const rest = block.replace(/^<cairn_(file|edit) path="[^"<>\n]+"(?: confirm="true")?>\n[\s\S]*?^<\/cairn_\1>[ \t]*$|^<cairn_(?:delete path="[^"<>\n]+"|move from="[^"<>\n]+" to="[^"<>\n]+")\s*\/>[ \t]*$/gm,'');
+  const parsed = parseReply(block,{results});
+  if (rest.trim() || !parsed.ops.length || parsed.ops.length>100 ||
+      parsed.ops.length!==(block.match(/<cairn_/g)||[]).length ||
+      parsed.ops.some(op=>op.complete===false || (op.type==='edit' &&
+        (op.raw.replace(EDIT_RE,'').trim() || op.blocks.length!==(op.raw.match(/^<{5,9} ?SEARCH/gm)||[]).length))))
+    return {...ordinary,truncated:true};
+  return {...parsed,display:[lead,parsed.display.trim(),...lines.slice(j+1)].join('\n').trim()};
 }

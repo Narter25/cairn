@@ -1,9 +1,9 @@
 // Voice: read-aloud, voice messages and the live conversation.
-//   speak()            reads a reply aloud: sentence chunks → /api/tts (Fish Audio) with two chunks prefetched; the browser's own voice is the fallback
+//   speak()            reads a reply aloud: sentence chunks → /api/tts with two chunks prefetched; the browser's own voice is the fallback
 //   startVoiceMessage()  records inside the composer, shows a waveform, sends the clip to /api/asr and hands the text back
 //   openLiveVoice()    full-screen hands-free conversation: voice-activity detection → /api/asr → the model → spoken reply, with barge-in
 import { h, icon, iconButton, toast } from './ui.js';
-import { t, register, errorText } from './i18n.js';
+import { t, register, getLang, errorText } from './i18n.js';
 import { api, request, openRun } from './api.js';
 import { S, emit, settings, setting, navigate, upsertChat, setQuota, runIdOf, modelLabel } from './state.js';
 import { stripMarkers } from './markdown.js';
@@ -296,7 +296,7 @@ export function startVoiceMessage({ host, onText, onClose } = {}) {
     if (ms < 600 || blob.size < 1000) { toast(t('voice.too_short')); return close(); }
     setState('transcribing'); root.setAttribute('aria-busy', 'true');
     try {
-      const r = await api.raw('POST', '/api/asr', blob, { signal: ctl.signal });
+      const r = await api.raw('POST', '/api/asr?lang='+encodeURIComponent(getLang()), blob, { signal: ctl.signal });
       const out = (r?.text || '').trim();
       if (!out) { toast(t('voice.nothing')); return close(); }
       const auto = setting('voiceAutoSend') !== false;
@@ -314,7 +314,22 @@ export function startVoiceMessage({ host, onText, onClose } = {}) {
       if (cancelled) return close();
       const mime = pickMime();
       rec = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 48000 } : undefined);
-      rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+      const interim=setting('interimVoice')===true ? [5000,12000,22000] : [];
+      let recognizing=false;
+      rec.ondataavailable=async e=>{
+        if (!e.data?.size) return;
+        chunks.push(e.data);
+        if (state!=='recording' || recognizing || !interim.length || performance.now()-t0<interim[0]) return;
+        recognizing=true; interim.shift();
+        try {
+          const blob=new Blob(chunks,{type:rec.mimeType || mime || 'audio/webm'});
+          const result=await api.raw('POST','/api/asr?lang='+encodeURIComponent(getLang()),blob,{signal:ctl.signal});
+          if (state==='recording' && !finished && !cancelled && result?.text) {
+            text.textContent=result.text; root.dataset.interim='1';
+          }
+        } catch { /* some formats require the final media chunk */ }
+        finally { recognizing=false; }
+      };
       rec.onstop = () => {
         const ms = performance.now() - t0; const type = rec.mimeType || mime || 'audio/webm';
         release();
@@ -423,7 +438,7 @@ export function openLiveVoice({ chatId = null, model, effort, onClose } = {}) {
     if (samples.length > tail + lead + 8000) samples = samples.subarray(0, samples.length - lead + tail);
     asrCtl = new AbortController(); let text = '';
     try {
-      const r = await api.raw('POST', '/api/asr', encodeWav(samples, 16000), { signal: asrCtl.signal });
+      const r = await api.raw('POST', '/api/asr?lang='+encodeURIComponent(getLang()), encodeWav(samples, 16000), { signal: asrCtl.signal });
       text = (r?.text || '').trim();
     } catch (e) {
       if (closed || e?.name === 'AbortError') return;

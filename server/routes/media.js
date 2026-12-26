@@ -1,3 +1,7 @@
+import {formats,makeDocument} from '../lib/documents.js';
+import {runIsolated,sandboxLanguages} from '../lib/checks.js';
+import {callMcp} from '../lib/mcp.js';
+import {semanticAvailable} from '../lib/retrieval.js';
 // Files, project (code view / edits / versions / zip / import), sandboxed preview, voice, health.
 import crypto from 'node:crypto';
 import * as auth from '../lib/auth.js';
@@ -17,22 +21,22 @@ import { json, send, readJson, readBody, notFound, bad, HttpError, rateLimitOrTh
 import { lineDiff, normPath, countLines, langOf } from '../../web/js/shared/protocol.js';
 import { APP_VERSION } from './account.js';
 
-const SANDBOX = 'sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock allow-presentation';
+const SANDBOX = 'sandbox allow-scripts allow-pointer-lock';
 const INLINE_OK = /^(image\/(png|jpe?g|webp|gif|svg\+xml)|video\/|audio\/|application\/pdf)/;
 
 // ───────────── preview tokens (the sandboxed frame has no cookies, so the URL carries a signed capability) ─────────────
 function previewToken(uid, chatId) {
-  const payload = Buffer.from(`${uid}.${chatId}.${Date.now() + 12 * 3600_000}`).toString('base64url');
+  const payload = Buffer.from(`${uid}.${chatId}.${chats.chatDoc(uid,chatId).data.branch || 'main'}.${Date.now() + 12 * 3600_000}`).toString('base64url');
   return `${payload}.${crypto.createHmac('sha256', auth.serverSecret).update(payload).digest('base64url').slice(0, 22)}`;
 }
 function resolvePreview(token) {
-  if (token.startsWith('s_')) { const s = chats.findShare(token.slice(2)); return s ? { uid: s.uid, id: s.id } : null; }
+  if (token.startsWith('s_')) { const s = chats.findShare(token.slice(2)); return s && !s.snapshot ? { uid: s.uid, id: s.id } : null; }
   const [payload, sig] = token.split('.');
   if (!payload || !sig) return null;
   const want = crypto.createHmac('sha256', auth.serverSecret).update(payload).digest('base64url').slice(0, 22);
   if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
-  const [uid, id, exp] = Buffer.from(payload, 'base64url').toString().split('.');
-  if (!uid || !id || Number(exp) < Date.now() || !chats.getMeta(uid, id)) return null;
+  const [uid, id, branch, exp] = Buffer.from(payload, 'base64url').toString().split('.');
+  if (!uid || !id || !(Number(exp)>Date.now()) || !chats.getMeta(uid,id) || branch!==(chats.chatDoc(uid,id).data.branch || 'main')) return null;
   return { uid, id };
 }
 
@@ -62,7 +66,7 @@ function servePreview(req, res, token, rawPath, search = '') {
   const type = mimeFor(rel);
   const headers = { 'Content-Type': type, 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin' };
   const isDoc = /^text\/html|image\/svg/.test(type);
-  if (isDoc) headers['Content-Security-Policy'] = `${SANDBOX}; frame-ancestors 'self'`;
+  if (isDoc) headers['Content-Security-Policy'] = `${SANDBOX}; frame-ancestors 'self'; default-src 'none'; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'`;
   const f = p.files[rel];
   if (/^text\/html/.test(type)) return send(res, 200, req.method === 'HEAD' ? null : injectShim(f.c), headers);
   send(res, 200, req.method === 'HEAD' ? null : (f.b ? Buffer.from(f.c, 'base64') : Buffer.from(f.c, 'utf8')), headers);
@@ -70,6 +74,29 @@ function servePreview(req, res, token, rawPath, search = '') {
 }
 
 export function register(R) {
+  R.get('/api/capabilities',(req,res,c)=>json(res,200,{formats,sandboxLanguages,semanticAvailable,ocr:files.tools.ocr}));
+  R.post('/api/documents',async(req,res,c)=>{
+    rateLimitOrThrow('documents:'+c.user.id,12,60000);
+    const {format,body,fileId}=await readJson(req,700000);
+    let src;
+    if (fileId) {
+      const m=await files.getMeta(c.user.id,fileId);
+      if (!m || m.size>12000000 || !m.name.toLowerCase().endsWith('.'+format)) throw bad('bad_document','Check source file');
+      src=await files.readBuffer(c.user.id,m.id);
+    }
+    const result=await makeDocument(format,body,src);
+    send(res,200,result.data,{'Content-Type':result.mime,'Content-Disposition':`attachment; filename="Cairn.${format}"`,'Cache-Control':'no-store'});
+  });
+  R.post('/api/tools/:name',async(req,res,c)=>{
+    if (c.user.role!=='owner') throw forbidden('Owner only');
+    rateLimitOrThrow('tools:'+c.user.id,12,60000);
+    const input=await readJson(req,200000);
+    if (c.params.name==='execute') {
+      if (!sandboxLanguages.includes(input.language)) throw bad('runtime_unavailable','Isolated runtime unavailable');
+      return json(res,200,await runIsolated(input.language,input.source,AbortSignal.timeout(14000)));
+    }
+    json(res,200,await callMcp(c.params.name,input));
+  });
   // ───────────── uploads ─────────────
   R.post('/api/files', async (req, res, c) => {
     rateLimitOrThrow(`up:${c.user.id}`, 100, 600_000, 'Too many uploads. Try again in a few minutes.');
@@ -97,13 +124,13 @@ export function register(R) {
     const t = await files.readText(c.user.id, meta.id);
     json(res, 200, { text: t.slice(0, 200_000), truncated: t.length > 200_000 || !!meta.truncated, chars: t.length });
   });
-  R.delete('/api/files/:id', async (req, res, c) => { await files.removeFile(c.user.id, c.params.id); json(res, 200, { ok: true }); });
+  R.delete('/api/files/:id', async (req, res, c) => { if (chats.attachmentIds(c.user.id).has(c.params.id)) throw new HttpError(409,'in_use','This file is in use'); await files.removeFile(c.user.id, c.params.id); json(res, 200, { ok: true }); });
 
   // ───────────── project ─────────────
   const proj = (c, write = false) => {
     const meta = chats.getMeta(c.user.id, c.params.id);
-    if (!meta) throw notFound('Chat not found');
-    if (write && runs.activeRunId(c.user.id, meta.id)) throw new HttpError(409, 'busy', 'Wait until the assistant finishes writing');
+    if (!meta || meta.deleting) throw notFound('Chat not found');
+    if (write && runs.busy(c.user.id, meta.id)) throw new HttpError(409, 'busy', 'Wait until the assistant finishes writing');
     return { meta, p: getProject(c.user.id, meta.id) };
   };
   const syncMeta = (c, meta, p) => { const has = !p.empty; if (meta.project !== has) { meta.project = has; chats.saveIndex(c.user.id); } runs.emitChatUpdated(c.user.id, meta); };
@@ -118,6 +145,7 @@ export function register(R) {
     const { p } = proj(c);
     const path = normPath(c.query.get('path') || '');
     if (!path) throw bad('bad_path', 'Invalid path');
+    const branch=chats.chatDoc(c.user.id,c.params.id).data.branch || 'main';
     const v = c.query.has('v') ? Number(c.query.get('v')) : p.version;
     const snap = v === p.version ? p.files : await p.snapshot(v);
     const f = snap?.[path];
@@ -130,12 +158,15 @@ export function register(R) {
         'Content-Disposition': `${dl ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(path.split('/').pop())}`
       });
     }
-    json(res, 200, { ...fileInfo(path, f), content: f.b ? null : f.c, version: v });
+    json(res, 200, { ...fileInfo(path, f), content: f.b ? null : f.c, version:v,branch });
   });
 
   R.put('/api/chats/:id/project/file', async (req, res, c) => {
-    const { meta, p } = proj(c, true);
     const b = await readJson(req, 3_000_000);
+    const {meta,p}=proj(c,true);
+    const branch=chats.chatDoc(c.user.id,meta.id).data.branch || 'main';
+    if ((b.branch!=null && b.branch!==branch) || (b.version!=null && b.version!==p.version))
+      throw new HttpError(409,'stale_file','The file or branch changed. Your draft was preserved.');
     if (typeof b.content !== 'string') throw bad('bad_content', 'Missing file content');
     try { await p.setFile(String(b.path || ''), b.content.replace(/\r\n/g, '\n')); } catch (e) { throw bad('bad_file', e.message); }
     syncMeta(c, meta, p);
@@ -153,8 +184,8 @@ export function register(R) {
   });
 
   R.post('/api/chats/:id/project/move', async (req, res, c) => {
-    const { meta, p } = proj(c, true);
     const b = await readJson(req, 2_000);
+    const { meta, p } = proj(c, true);
     const r = await p.applyOps([{ type: 'move', from: normPath(b.from || ''), to: normPath(b.to || ''), index: 0 }]);
     if (r.results[0]?.status === 'failed') throw bad('move_failed', r.results[0].info);
     syncMeta(c, meta, p);
@@ -162,8 +193,8 @@ export function register(R) {
   });
 
   R.post('/api/chats/:id/project/restore', async (req, res, c) => {
-    const { meta, p } = proj(c, true);
     const v = Number((await readJson(req, 500)).version);
+    const { meta, p } = proj(c, true);
     if (!Number.isInteger(v) || v < 0) throw bad('bad_version', 'Invalid version');
     try { await p.restore(v); } catch (e) { throw notFound(e.message); }
     syncMeta(c, meta, p);
@@ -201,12 +232,13 @@ export function register(R) {
   });
 
   R.post('/api/chats/:id/project/import', async (req, res, c) => {
-    const { meta, p } = proj(c, true);
     const b = await readJson(req, 1_000);
     const fm = await files.getMeta(c.user.id, String(b.fileId || ''));
     if (!fm || fm.kind !== 'archive') throw bad('bad_file', 'Attach a ZIP archive first');
+    const buf=await files.readBuffer(c.user.id,fm.id);
+    const {meta,p}=proj(c,true);
     let r;
-    try { r = await p.importZip(await files.readBuffer(c.user.id, fm.id), fm.name); } catch (e) { throw bad('bad_archive', `Could not read the archive: ${e.message}`); }
+    try { r = await p.importZip(buf,fm.name); } catch (e) { throw bad('bad_archive', `Could not read the archive: ${e.message}`); }
     syncMeta(c, meta, p);
     json(res, 200, { ...r, version: p.version, files: p.list(), entry: pickEntry(p) });
   });
@@ -226,7 +258,10 @@ export function register(R) {
   }, { auth: 'none' });
 
   // ───────────── voice ─────────────
-  R.get('/api/voices', async (req, res) => json(res, 200, await voice.listVoices()));
+  R.get('/api/voices', async (req, res) => {
+    const { available, voices } = await voice.listVoices();
+    json(res, 200, { available, voices });
+  });
 
   R.post('/api/tts', async (req, res, c) => {
     rateLimitOrThrow(`tts:${c.user.id}`, 90, 60_000, 'Too many speech requests');
@@ -241,8 +276,8 @@ export function register(R) {
     rateLimitOrThrow(`asr:${c.user.id}`, 40, 60_000, 'Too many recognition requests');
     const buf = await readBody(req, 24 * 1024 * 1024);
     if (buf.length < 800) throw bad('too_short', 'The recording is too short');
-    const r = await voice.transcribe(buf, { mime: String(req.headers['content-type'] || ''), lang: (c.query.get('lang') || '').slice(0, 5) });
-    json(res, 200, r);
+    const { text, language } = await voice.transcribe(buf, { mime: String(req.headers['content-type'] || ''), lang: (c.query.get('lang') || '').slice(0, 5) });
+    json(res, 200, { text, language });
   });
 
   // ───────────── health ─────────────

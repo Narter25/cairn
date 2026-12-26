@@ -1,6 +1,6 @@
 // App shell: sidebar with the chat list, top bar and the content slot where home / chat mount.
 import { h, icon, iconButton, button, openMenu, openModal, confirmDialog, promptDialog, toast, copyText, avatarEl, saveAs, store, isMobile, rafThrottle, spinner, onBack } from '../ui.js';
-import { register, t, onLang, dayBucket } from '../i18n.js';
+import { register, t, getLang, onLang, dayBucket } from '../i18n.js';
 import { S, on, navigate, setSidebar, chatById, upsertChat, removeChat, isRunning, quotaView, currentModelId, modelById, reportError } from '../state.js';
 import { api, urls } from '../api.js';
 import { logo } from '../logo.js';
@@ -13,7 +13,7 @@ register({
   en: {
     'shell.menu': 'Menu', 'shell.chats': 'Chats', 'shell.search': 'Search chats', 'shell.no_chats': 'No chats yet', 'shell.no_chats_hint': 'Your conversations will be kept here.', 'shell.no_match_hint': 'Try a different word.',
     'shell.no_match': 'Nothing found', 'shell.collapse': 'Hide sidebar', 'shell.rename_title': 'Rename chat',
-    'shell.delete_title': 'Delete this chat?', 'shell.delete_text': 'The conversation, its project files and attachments will be removed permanently.',
+    'shell.delete_title': 'Delete this chat?', 'shell.delete_text': 'The conversation and its project files will be deleted. Other chats keep their attachments.',
     'shell.share_title': 'Share chat', 'shell.share_text': 'Anyone with this link can read the conversation and see its project (read-only), including later messages. No account is needed.',
     'shell.copy_link': 'Copy link', 'shell.stop_sharing': 'Stop sharing', 'shell.link_copied': 'Link copied', 'shell.sharing_stopped': 'The link no longer works',
     'shell.export': 'Export as Markdown', 'shell.verify_banner': 'Confirm your e-mail so you can recover your password.', 'shell.verify_action': 'Confirm',
@@ -34,7 +34,7 @@ register({
   ru: {
     'shell.menu': 'Меню', 'shell.chats': 'Чаты', 'shell.search': 'Поиск по чатам', 'shell.no_chats': 'Чатов пока нет', 'shell.no_chats_hint': 'Здесь будут храниться ваши разговоры.', 'shell.no_match_hint': 'Попробуйте другое слово.',
     'shell.no_match': 'Ничего не найдено', 'shell.collapse': 'Скрыть панель', 'shell.rename_title': 'Переименовать чат',
-    'shell.delete_title': 'Удалить этот чат?', 'shell.delete_text': 'Переписка, файлы проекта и вложения будут удалены безвозвратно.',
+    'shell.delete_title': 'Удалить этот чат?', 'shell.delete_text': 'Переписка и проект будут удалены. Общие вложения останутся в других чатах.',
     'shell.share_title': 'Поделиться чатом', 'shell.share_text': 'Любой, у кого есть эта ссылка, сможет прочитать переписку и посмотреть проект (только чтение), включая новые сообщения. Аккаунт не нужен.',
     'shell.copy_link': 'Копировать ссылку', 'shell.stop_sharing': 'Закрыть доступ', 'shell.link_copied': 'Ссылка скопирована', 'shell.sharing_stopped': 'Ссылка больше не работает',
     'shell.export': 'Экспорт в Markdown', 'shell.verify_banner': 'Подтвердите e-mail, чтобы можно было восстановить пароль.', 'shell.verify_action': 'Подтвердить',
@@ -72,9 +72,10 @@ async function deleteChat(chat) {
   if (!ok) return;
   try { await api.del(`/api/chats/${chat.id}`); removeChat(chat.id); } catch (e) { reportError(e); }
 }
-async function shareChat(chat) {
+const tr=(ru,en)=>getLang()==='ru'?ru:en;
+async function shareChat(chat,snapshot=false) {
   let r;
-  try { r = await api.post(`/api/chats/${chat.id}/share`); } catch (e) { reportError(e); return; }
+  try { r = await api.post(`/api/chats/${chat.id}/share`,{snapshot,days:7}); } catch (e) { reportError(e); return; }
   if (known(chat.id)) upsertChat({ id: chat.id, shared: true });
   const link = `${location.origin}/s/${r.token}`;
   const input = h('input', { class: 'input', readonly: true, value: link, 'aria-label': t('shell.share_title'), onfocus: (e) => e.target.select() });
@@ -87,7 +88,7 @@ async function shareChat(chat) {
       catch (e) { reportError(e); }
     }
   });
-  m = openModal({ title: t('shell.share_title'), size: 'narrow', content: h('div', { class: 'stack' }, h('p', { class: 'muted', style: { margin: 0 } }, t('shell.share_text')), input), footer: [stop, copy] });
+  m = openModal({ title: t('shell.share_title'), size: 'narrow', content: h('div', { class: 'stack' }, h('p', { class: 'muted', style: { margin: 0 } }, snapshot?tr('Снимок без файлов, 7 дней','Snapshot without files, 7 days'):t('shell.share_text')+tr(' Срок 7 дней.',' Expires in 7 days.')), input), footer: [stop, copy] });
 }
 
 /** Menu items for openMenu(): Rename / Pin / Share / Export / Delete. */
@@ -95,7 +96,14 @@ export function chatMenuItems(chat) {
   return [
     { label: t('common.rename'), icon: 'pencil', onClick: () => renameChat(chat) },
     { label: chat.pinned ? t('common.unpin') : t('common.pin'), icon: chat.pinned ? 'pin-off' : 'pin', onClick: () => patchChat(chat.id, { pinned: !chat.pinned }) },
-    { label: t('common.share'), icon: 'share', onClick: () => shareChat(chat) },
+    ...(!chat.temporary ? [
+      {label:tr('Проект','Project'),icon:'layers',onClick:async()=>{
+        const workspace=await promptDialog({title:tr('Проект с общей историей','Project with shared history'),value:chat.workspace || '',confirm:t('common.save')});
+        if (workspace!=null) patchChat(chat.id,{workspace});
+      }},
+      {label:t('common.share'),icon:'share',onClick:()=>shareChat(chat)},
+      {label:tr('Снимок на 7 дней','7-day snapshot'),icon:'share',onClick:()=>shareChat(chat,true)}
+    ]:[]),
     { label: t('shell.export'), icon: 'download', onClick: () => saveAs(urls.export(chat.id), `${safeName(chat.title)}.md`) },
     { separator: true },
     { label: t('common.delete'), icon: 'trash', danger: true, onClick: () => deleteChat(chat) }
@@ -129,7 +137,20 @@ export function mountShell(root) {
   const go = (path) => { navigate(path); if (mq.matches) setSb(false, { persist: false }); };
 
   // ───── sidebar ─────
-  const searchInput = h('input', { class: 'sb-search-input', type: 'text', enterkeyhint: 'search', autocomplete: 'off', spellcheck: 'false', oninput: () => { query = searchInput.value; renderList(); } });
+  let hits=new Map(),historyTimer;
+  function searchHistory() {
+    query=searchInput.value;
+    const q=query.trim();
+    hits.clear(); renderList(); clearTimeout(historyTimer);
+    if (q) historyTimer=setTimeout(async()=>{
+      try {
+        const r=await api.get('/api/history?q='+encodeURIComponent(q));
+        if (q!==query.trim()) return;
+        hits=new Map(r.hits.reverse().map(hit=>[hit.id,hit])); renderList();
+      } catch(e) { reportError(e); }
+    },240);
+  }
+  const searchInput = h('input', { class: 'sb-search-input', type: 'text', enterkeyhint: 'search', autocomplete: 'off', spellcheck: 'false', oninput:searchHistory });
   const list = h('nav', { class: 'sb-list' });
   const foot = h('div', { class: 'sb-foot' });
   const brandBtn = h('button', { type: 'button', class: 'sb-brand', onclick: () => go('/') }, logo({ size: 28, animated: true }), h('span'));
@@ -138,7 +159,17 @@ export function mountShell(root) {
   const artifactsBtn = h('button', { type: 'button', class: 'sb-link', onclick: () => go('/artifacts') }, icon('layers', { size: 19 }), h('span'));
   newBtn.append(h('span'));
   const searchBox = h('label', { class: 'sb-search' }, icon('search', { size: 19 }), searchInput);
-  sidebar.append(h('div', { class: 'sb-head' }, brandBtn, collapse), newBtn, searchBox, artifactsBtn, list, foot);
+  async function createSpecial(temporary,workspace='') {
+    try {
+      const r=await api.post('/api/chats',{temporary,workspace}); upsertChat(r.chat); go('/c/'+r.chat.id);
+    } catch (e) { reportError(e); }
+  }
+  const specials=iconButton('more',{title:tr('Проекты и временный чат','Projects and temporary chat'),onclick:()=>openMenu(specials,[
+    {label:tr('Временный чат · 24 ч','Temporary chat · 24 h'),onClick:()=>createSpecial(true)},
+    {label:tr('Новый проект','New project'),onClick:async()=>{ const name=(await promptDialog({title:tr('Имя проекта','Project name'),confirm:t('common.save')}))?.trim(); if (name) createSpecial(false,name); }},
+    ...[...new Set(S.chats.map(c=>c.workspace).filter(Boolean))].map(w=>({label:'+ '+w,onClick:()=>createSpecial(false,w)}))
+  ])});
+  sidebar.append(h('div', { class: 'sb-head' }, brandBtn, collapse), h('div',{class:'new-line'},newBtn,specials), searchBox, artifactsBtn, list, foot);
 
   function chatRow(c) {
     const active = S.route.name === 'chat' && S.route.id === c.id;
@@ -150,8 +181,22 @@ export function mountShell(root) {
       c.shared && h('span', { class: 'sb-mark', title: t('shell.shared') }, icon('link', { size: 14 })));
     const a = h('a', {
       class: ['sb-row', active && 'active'], href: urls.chatPath(c.id), 'aria-current': active ? 'page' : null,
-      onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(urls.chatPath(c.id)); }
-    }, h('span', { class: 'sb-title' }, c.title || t('common.untitled')), marks, more);
+      onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault();
+        const hit=hits.get(c.id);
+        if (hit) {
+          const modal=openModal({title:c.title || t('common.untitled'),content:h('div',{class:'stack'},h('p',null,hit.text),
+            button(tr('Открыть чат','Open chat'),{onclick:async()=>{
+              try {
+                const state=await api.get('/api/chats/'+c.id);
+                if (state.branch!==hit.branch) {
+                  if (!await confirmDialog({title:tr('Переключить ветку?','Switch branch?'),text:hit.text,confirm:tr('Открыть','Open')})) return;
+                  await api.post('/api/chats/'+c.id+'/branches/'+hit.branch);
+                }
+                modal.close(); go(urls.chatPath(c.id));
+              } catch(e) { reportError(e); }
+            }}))});
+        } else go(urls.chatPath(c.id)); }
+    }, h('span', { class: 'sb-title' }, (c.temporary?'24h · ':c.workspace?c.workspace+' · ':'')+(hits.get(c.id)?.text || c.title || t('common.untitled'))), marks, more);
     a.addEventListener('contextmenu', (e) => { e.preventDefault(); openMenu({ x: e.clientX, y: e.clientY }, chatMenuItems(c)); });
     return a;
   }
@@ -160,7 +205,7 @@ export function mountShell(root) {
     artifactsBtn.classList.toggle('selected', S.route.name === 'artifacts');
     if (!S.chatsLoaded) { list.replaceChildren(...Array.from({ length: 6 }, () => h('div', { class: 'skeleton sb-skel' }))); return; }
     const q = query.trim().toLowerCase();
-    const chats = S.chats.filter(c => !q || (c.title || t('common.untitled')).toLowerCase().includes(q));
+    const chats = S.chats.filter(c => !q || hits.has(c.id) || ((c.workspace || '')+' '+(c.title || t('common.untitled'))).toLowerCase().includes(q));
     if (!chats.length) {
       list.replaceChildren(h('div', { class: 'sb-empty' },
         h('b', {}, q ? t('shell.no_match') : t('shell.no_chats')),
@@ -261,7 +306,7 @@ export function mountShell(root) {
     toggleSidebar: toggleSb,
     focusSearch() { setSb(true, { persist: false }); requestAnimationFrame(() => searchInput.focus()); },
     destroy() {
-      listThrottled.cancel(); offs.forEach(f => f()); tabbar.destroy(); timers.destroy(); el.remove();
+      clearTimeout(historyTimer); listThrottled.cancel(); offs.forEach(f => f()); tabbar.destroy(); timers.destroy(); el.remove();
       if (current?.content === content) current = null;
     }
   };

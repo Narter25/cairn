@@ -189,7 +189,30 @@ export function segmented({ options, value, onChange, label = '' }) {
     onclick: () => { el.set(o.value); onChange?.(o.value); }
   }, o.label));
   const paint = (v) => btns.forEach(b => { const on = b.dataset.value === String(v); b.setAttribute('aria-checked', String(on)); b.setAttribute('aria-pressed', String(on)); });
-  el.set = (v) => { el.value = v; paint(v); };
+  el.set = (v) => {
+    if (v === el.value) return;
+    const prev = btns.find(b => b.dataset.value === String(el.value));
+    const next = btns.find(b => b.dataset.value === String(v));
+    if (prev && next && el.isConnected && next.offsetWidth) {
+      next.style.setProperty('--from-x', `${prev.offsetLeft - next.offsetLeft}px`);
+      next.style.setProperty('--from-y', `${prev.offsetTop - next.offsetTop}px`);
+      next.style.setProperty('--from-scale', String(prev.offsetWidth / next.offsetWidth));
+      next.classList.add('glide');
+    }
+    el.value = v;
+    paint(v);
+  };
+  el.addEventListener('keydown', e => {
+    const enabled = btns.filter(b => !b.disabled);
+    const pos = enabled.indexOf(e.target);
+    if (pos < 0) return;
+    const i = { ArrowRight: pos+1, ArrowDown: pos+1, ArrowLeft: pos-1, ArrowUp: pos-1, Home: 0, End: enabled.length-1 }[e.key];
+    if (!Number.isInteger(i)) return;
+    e.preventDefault();
+    const next = enabled[(i + enabled.length) % enabled.length];
+    next.focus();
+    next.click();
+  });
   el.append(...btns);
   el.set(value);
   return el;

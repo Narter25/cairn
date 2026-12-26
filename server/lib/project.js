@@ -1,3 +1,4 @@
+import { chatDoc, validId } from './chats.js';
 // Per-chat virtual project: files, versions, safe application of the assistant's file operations,
 // ZIP import/export, and the sandboxed preview shim.
 import fsp from 'node:fs/promises';
@@ -108,30 +109,36 @@ export class Project {
   }
 
   async snapshot(v) {
+    if (!Number.isSafeInteger(v) || v<0 || v>this.d.version) return null;
     if (v === this.d.version) return this.d.files;
     if (v === 0) return {};
-    return readJsonSafe(path.join(projDir(this.uid, this.chatId), 'versions', `${v}.json`), null);
+    return readJsonSafe(path.join(path.dirname(this.doc.file), 'versions', `${v}.json`), null);
   }
 
-  async _commit(files, meta) {
-    this.d.files = files;
-    this.d.version++;
-    this.d.history.push({ v: this.d.version, at: Date.now(), msgId: meta.msgId || null, summary: meta.summary || '', changes: meta.changes || [] });
-    await writeJson(path.join(projDir(this.uid, this.chatId), 'versions', `${this.d.version}.json`), files);
-    const old = this.d.version - KEEP_VERSIONS;
-    if (old > 0) { fsp.rm(path.join(projDir(this.uid, this.chatId), 'versions', `${old}.json`), { force: true }).catch(() => {}); }
-    this.doc.save(100);
+  async _commit(files, meta, expected = this.version, signal) {
+    if (this.doc.busy || this.doc.discarded || expected !== this.version) throw new Error('Project changed. Reload and retry.');
+    this.doc.busy = true;
+    const version = expected + 1;
+    const dir = path.join(path.dirname(this.doc.file),'versions');
+    const history = [...this.d.history, { v:version, at:Date.now(), msgId:meta.msgId || null, summary:meta.summary || '',changes:meta.changes || [] }].slice(-KEEP_VERSIONS);
+    try {
+      signal?.throwIfAborted();
+      await writeJson(path.join(dir,`${version}.json`),files);
+      signal?.throwIfAborted();
+      await this.doc.replace({files,version,history});
+      if (version > KEEP_VERSIONS) fsp.rm(path.join(dir,`${version-KEEP_VERSIONS}.json`),{force:true}).catch(()=>{});
+    } finally { this.doc.busy = false; }
   }
 
-  /** Apply parsed ops; returns {results, changed, version}. Each op is applied atomically; one failure never blocks the others. */
-  async applyOps(ops, { msgId = null } = {}) {
-    const work = { ...this.d.files };
+  async applyOps(ops, { msgId = null, expected = this.version, check, signal } = {}) {
+    const work = Object.assign(Object.create(null),this.d.files);
     const results = [];
     const changes = [];
     const stat = (a, b) => { const d = lineDiff(a, b); return { added: d.added, removed: d.removed }; };
     for (const op of ops) {
       const fail = (reason) => results[op.index] = { status: 'failed', info: reason };
       try {
+        if (!['file','edit','delete','move'].includes(op.type) || op.complete === false) { fail('invalid or incomplete operation'); continue; }
         if (op.type === 'file') {
           if (!op.path) { fail('invalid path'); continue; }
           if (!op.complete) { fail('the reply was cut off; the file was not applied'); continue; }
@@ -185,6 +192,9 @@ export class Project {
         fail(e.message);
       }
     }
+    const failed = results.some(x=>x?.status==='failed');
+    const reason = failed ? 'Batch rolled back' : changes.length && check ? await check(work,changes) : null;
+    if (reason) return {changed:false,version:this.version,results:ops.map((op,i)=>results[i]?.status==='failed' ? results[i] : {status:'failed',info:reason})};
     const total = Object.values(work).reduce((n, f) => n + f.size, 0);
     if (changes.length && total > MAX_TOTAL) {
       for (const op of ops) if (results[op.index] && results[op.index].status !== 'failed') results[op.index] = { status: 'failed', info: 'project would exceed the size limit' };
@@ -195,15 +205,16 @@ export class Project {
       const updated = changes.filter(c => c.op === 'update').length;
       const deleted = changes.filter(c => c.op === 'delete').length;
       const summary = [created && `${created} created`, updated && `${updated} updated`, deleted && `${deleted} deleted`].filter(Boolean).join(', ') || 'moved';
-      await this._commit(work, { msgId, summary, changes });
+      await this._commit(work, { msgId, summary, changes },expected,signal);
     }
     return { results, changed: changes.length > 0, version: this.d.version };
   }
 
   async restore(v, msgId = null) {
+    const expected = this.version;
     const snap = await this.snapshot(v);
     if (!snap) throw new Error('Version not found');
-    await this._commit({ ...snap }, { msgId, summary: `restored v${v}`, changes: [{ path: '*', op: 'restore', added: 0, removed: 0 }] });
+    await this._commit({ ...snap }, { msgId, summary: `restored v${v}`, changes: [{ path: '*', op: 'restore', added: 0, removed: 0 }] },expected);
   }
 
   async setFile(p, content) {
@@ -225,7 +236,7 @@ export class Project {
     let list = entries.map(e => ({ e, p: e.path.replace(/^\.\//, '') })).filter(x => !SKIP_DIRS.test(x.p) && !SKIP_FILES.test(x.p));
     const firstSegs = new Set(list.map(x => x.p.split('/')[0]));
     if (firstSegs.size === 1 && list.every(x => x.p.includes('/'))) list = list.map(x => ({ ...x, p: x.p.split('/').slice(1).join('/') }));
-    const work = { ...this.d.files };
+    const work = Object.assign(Object.create(null),this.d.files);
     const changes = [];
     let skipped = 0;
     let total = this.totalSize();
@@ -253,8 +264,9 @@ export class Project {
   }
 }
 
-export function getProject(uid, chatId) {
-  const file = path.join(projDir(uid, chatId), 'state.json');
+export function getProject(uid, chatId, branch = chatDoc(uid,chatId).data.branch || 'main') {
+  if (branch !== 'main' && !validId(branch)) throw new Error('Invalid branch');
+  const file = path.join(projDir(uid, chatId), ...(branch === 'main' ? [] : ['branches',branch]), 'state.json');
   const doc = cache.get(file, { version: 0, files: {}, history: [] });
   return new Project(uid, chatId, doc);
 }
@@ -263,7 +275,7 @@ export function projectExists(uid, chatId) {
   return !p.empty || p.version > 0;
 }
 export async function deleteProject(uid, chatId) {
-  cache.discard(path.join(projDir(uid, chatId), 'state.json'));
+  for (const file of [...cache.map.keys()]) if (file.startsWith(projDir(uid,chatId)+path.sep)) await cache.discard(file);
   await fsp.rm(projDir(uid, chatId), { recursive: true, force: true });
 }
 export async function deleteUserProjects(uid) {

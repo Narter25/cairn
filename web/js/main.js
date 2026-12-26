@@ -5,6 +5,7 @@ import { h, spinner, toast, button, closeTopLayer } from './ui.js';
 import { register, t, onLang } from './i18n.js';
 import { setPresenceChat } from './api.js';
 import { logo } from './logo.js';
+import { introduceGeneration, openGeneration } from './views/generation.js';
 import { mountAuth, mountVerify } from './views/auth.js';
 import { mountShell, getShell } from './views/shell.js';
 import { mountHome } from './views/home.js';
@@ -96,8 +97,16 @@ function render() {
     }
   }
   syncTitle(); syncPill();
+  const eligible = () => mode === 'app' || (mode === 'auth' && S.route.name === 'home');
+  if (eligible()) safely(() => introduceGeneration(S.app.version, eligible, mode === 'app' ? tryGeneration : null));
 }
 
+function tryGeneration() {
+  if (mode !== 'app') return;
+  if (!view?.openModels) navigate('/');
+  view?.openModels?.({ latest: true });
+}
+on('generation:open', () => { if (mode === 'app') openGeneration(tryGeneration); });
 on('route', render);
 on('signed-in', render);
 on('signed-out', ({ expired } = {}) => { if (expired) toast(t('auth.expired'), { type: 'error' }); render(); });

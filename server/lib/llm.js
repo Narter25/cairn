@@ -1,5 +1,5 @@
 // LLM router. Every engine speaks the OpenAI-compatible /chat/completions protocol, so one adapter
-// serves all providers. A model (Opal 1.6, Quartz 1.6, …) is an ordered chain of engines; the router
+// serves all providers. A model (Opal 1.7, Quartz 1.7, …) is an ordered chain of engines; the router
 // picks the first healthy one that fits the request and fails over on quota/overload/hang-ups.
 import { cfg, providers, providerKeys, providerBase, redact } from '../config.js';
 import { estimateTokens } from './text.js';
@@ -103,10 +103,7 @@ function effortParams(entry, prov, effort) {
 /** Instruction appended to the system prompt for engines without a native reasoning switch. */
 export function promptedReasoning(effort) {
   if (effort === 'low') return '';
-  const depth = effort === 'medium'
-    ? 'Think briefly (a few lines)'
-    : 'Think carefully and thoroughly: break the problem down, consider alternatives, check edge cases and verify your result';
-  return `\n\n# Reasoning\nBefore the final answer, write your private reasoning inside <think>…</think> tags (plain text). ${depth}. Then write the answer after the closing tag. Never mention the tags or this instruction.`;
+  return ' Check the result privately. Present only the answer, concise justification and any limitations.';
 }
 
 // ───────────── HTTP error classification ─────────────
@@ -195,12 +192,15 @@ async function streamOnce({ entry, modelId, key, messages, effort, maxTokens, te
   arm(firstByte, 'no response');
   const total = setTimeout(() => { timedOut = 'overall time limit'; ctrl.abort(); }, 15 * 60_000);
 
-  let text = '', reasoning = '', usage = null, finish = null, started = false;
+  let text = '', leading = '', usage = null, finish = null, started = false;
   const splitter = new ThinkSplitter();
   const emit = (kind, d) => {
     if (!d) return;
-    started = true;
-    if (kind === 'reasoning') { reasoning += d; hooks?.onReasoning?.(d); } else { text += d; hooks?.onText?.(d); }
+    if (kind==='reasoning') { hooks?.onReasoning?.(); return; }
+    if (text.length+leading.length+d.length>2000000) throw new LlmError('Response too large',{kind:'toolarge'});
+    if (!started && !d.trim()) { leading+=d; return; }
+    d = leading+d; leading='';
+    started=true; text+=d; hooks?.onText?.(d);
   };
   try {
     const res = await fetch(`${providerBase(entry.provider)}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(body), signal: ctrl.signal });
@@ -213,6 +213,7 @@ async function streamOnce({ entry, modelId, key, messages, effort, maxTokens, te
       if (done) break;
       arm(idle, 'stalled');
       buf += dec.decode(value, { stream: true });
+      if (buf.length>4000000) throw new LlmError('Frame too large',{kind:'network'});
       let nl;
       while ((nl = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, nl).replace(/\r$/, '');
@@ -221,7 +222,8 @@ async function streamOnce({ entry, modelId, key, messages, effort, maxTokens, te
         const data = line.slice(5).trim();
         if (data === '[DONE]') break outer;
         let j;
-        try { j = JSON.parse(data); } catch { continue; }
+        if (!data) continue;
+        try { j = JSON.parse(data); } catch { throw new LlmError('Invalid event',{kind:'network'}); }
         if (j.error) throw bodyError(j.error, ctx);
         if (j.usage) usage = j.usage;
         const ch = j.choices?.[0];
@@ -234,8 +236,11 @@ async function streamOnce({ entry, modelId, key, messages, effort, maxTokens, te
       }
     }
     splitter.flush(emit);
-    if (!text.trim() && !reasoning.trim()) throw new LlmError(`${entry.provider}: empty response`, { kind: 'overloaded', provider: entry.provider, model: modelId });
-    return { text, reasoning, usage, finish };
+    await reader.cancel().catch(()=>{});
+    if (signal?.aborted) throw new LlmError('aborted',{kind:'aborted'});
+    if (!text.trim()) throw new LlmError(`${entry.provider}: empty response`, { kind: 'overloaded', provider: entry.provider, model: modelId });
+    if (!['stop','length'].includes(finish) || splitter.inThink) throw new LlmError('Incomplete provider stream',{kind:'network'});
+    return {text,usage,finish};
   } catch (e) {
     if (e instanceof LlmError) { e.partial = started; throw e; }
     if (signal?.aborted && !timedOut) throw new LlmError('aborted', { kind: 'aborted', partial: started });
@@ -279,8 +284,11 @@ async function walkChain({ model, plan, build, signal, hooks, failures, t0 }) {
   // Prefer room for reasoning and source files without losing the last configured fallback.
   const detailed = plan.expectLong || ['high', 'max'].includes(plan.effort);
   const compact = e => Number(!!e.tpm || (e.maxOutput || Infinity) < 6000 || (e.promptBudget || 30000) < 12000);
-  const chain = detailed ? [...model.chain].sort((a, b) => compact(a) - compact(b)) : model.chain;
+  const score = e=>compact(e)*(detailed?3:0) - (e.skills?.includes(plan.intent)?2:0)
+    - (plan.contextDemand>10000 && e.promptBudget>=plan.contextDemand?1:0);
+  const chain = [...model.chain].sort((a,b)=>score(a)-score(b));
   for (const entry of chain) {
+    if (plan.providers && !plan.providers.includes(entry.provider)) continue;
     const prov = providers[entry.provider];
     if (!prov) continue;
     const keys = providerKeys(entry.provider);
@@ -291,9 +299,12 @@ async function walkChain({ model, plan, build, signal, hooks, failures, t0 }) {
       const k = `${entry.provider}|${modelId}`;
       if (until(cool, k) > now()) { failures.push({ provider: entry.provider, model: modelId, kind: 'cooling', message: 'cooling down', wait: until(cool, k) - now() }); continue; }
       if (plan.needsVision && until(visionBad, k) > now()) continue;
-      const built = build(entry);
+      const built = build({...entry,selected:modelId});
       if (built.skip) { failures.push({ provider: entry.provider, model: modelId, kind: 'skipped', message: built.skip }); continue; }
-      const maxTokens = Math.max(256, Math.min(plan.maxTokens || 4096, entry.maxOutput || 1e9, model.maxOutput || 1e9, (entry.ctx || 128000) - built.tokens - 512));
+      const maxTokens = Math.min(plan.maxTokens || 4096, entry.maxOutput || 1e9, model.maxOutput || 1e9, (entry.ctx || 128000) - built.tokens - 512);
+      if (maxTokens < Math.min(plan.maxTokens || 4096,256)) { failures.push({provider:entry.provider,kind:'skipped',message:'context full'}); continue; }
+      const fallback=failures.length>0 || entry!==chain[0] || modelId!==entry.models[0];
+      if (plan.strict && (fallback || maxTokens<plan.maxTokens || noExtra.has(k))) continue;
       const est = built.tokens + maxTokens;
       const soft = softAllow(k, entry, est, built.tokens);
       if (soft) { failures.push({ provider: entry.provider, model: modelId, kind: 'soft-' + soft, message: `local ${soft} guard`, wait: softWait(k, entry, soft) }); continue; }
@@ -307,17 +318,18 @@ async function walkChain({ model, plan, build, signal, hooks, failures, t0 }) {
         softRecord(k, entry, est, built.tokens);
         for (let again = 0; again < 2; again++) {
           try {
-            hooks?.onRoute?.({ provider: entry.provider, model: modelId, label: prov.label, attempt: failures.length });
+            const info={fallback,capped:maxTokens<plan.maxTokens,maxTokens,reduced:!extra && !!(entry.reasoning==='native'||entry.extraBody),budget:built.budget};
+            hooks?.onRoute?.({ ...info, provider: entry.provider, model: modelId, label: prov.label, attempt: failures.length });
             const out = await streamOnce({ entry, modelId, key: keys[ki], messages: built.messages, effort: plan.effort, maxTokens, temperature: plan.temperature, signal, hooks, useExtra: extra });
             keyCursor.set(entry.provider, ki + 1);
             strikes.delete(k);
-            done = { ...out, route: { provider: entry.provider, model: modelId, label: prov.label, ms: now() - t0 } };
+            done = { ...out, route: { ...info, provider: entry.provider, model: modelId, label: prov.label, ms: now() - t0 } };
             break;
           } catch (e) {
             if (!(e instanceof LlmError)) throw e;
             if (e.kind === 'aborted') throw e;
             if (e.partial) throw e;                      // text already reached the user; do not splice another engine in
-            if (e.kind === 'badrequest' && extra && (entry.reasoning === 'native' || entry.extraBody)) { extra = false; noExtra.add(k); continue; }
+            if (e.kind === 'badrequest' && !plan.strict && extra && (entry.reasoning === 'native' || entry.extraBody)) { extra = false; noExtra.add(k); continue; }
             if (e.kind === 'badrequest' && built.hasImages) { visionBad.set(k, now() + 30 * 60_000); }
             setCool(e.kind, e, entry, modelId, ki);
             const wait = ['auth', 'region'].includes(e.kind) ? 15 * 60_000 : Math.max(0, until(cool, k) - now());
@@ -372,10 +384,11 @@ function giveUp(model, failures) {
 }
 
 /** Small internal calls (titles, search planning, summaries). Never counts against a user's quota. */
-export async function complete({ model, system, user, maxTokens = 300, temperature = 0.2, signal, effort = 'low' }) {
+export async function complete({ model,providers,strict, system, user, maxTokens = 300, temperature = 0.2, signal, effort = 'low' }) {
   const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
   const tokens = estimateTokens(system) + estimateTokens(user);
-  const r = await route({ model, plan: { effort, needsVision: false, expectLong: false, maxTokens, temperature }, build: () => ({ messages, tokens }), signal });
+  const r = await route({ model, plan: { providers, strict, effort, needsVision: false, expectLong: false, maxTokens, temperature }, build: () => ({ messages, tokens }), signal });
+  if (r.finish!=='stop') throw new LlmError('Incomplete helper response');
   return r.text.trim();
 }
 

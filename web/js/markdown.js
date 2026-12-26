@@ -1,3 +1,4 @@
+import {mathNode,flowEdges} from './notation.js';
 // Markdown → DOM, built for streaming. Model output is never passed to innerHTML (text goes through
 // text nodes); only the highlighter's own escaped markup is. Unchanged leading blocks are reused between
 // updates, so a long answer costs about the same to update as a short one.
@@ -196,6 +197,16 @@ function inline(parent, s, ctx, lenient) {
   const flush = () => { if (buf) { parent.append(buf); buf = ''; } };
   while (i < s.length) {
     const c = s[i];
+    if (c==='$' || (c==='\\' && ['(','['].includes(s[i+1]))) {
+      const left=c==='$'?(s[i+1]==='$'?'$$':'$'):s.slice(i,i+2);
+      const right=left==='\\('?'\\)':left==='\\['?'\\]':left;
+      const end=s.indexOf(right,i+left.length);
+      if (end>i+left.length && end-i<=800) {
+        const part=s.slice(i+left.length,end);
+        const node=left==='$' && (/^\s|\s$/.test(part) || /^\d+(?:\.\d+)?$/.test(part)) ? null : mathNode(part,left==='$$'||left==='\\[');
+        if (node) { flush(); parent.append(node); i=end+right.length; continue; }
+      }
+    }
     if (c === '\\' && i + 1 < s.length && ESCAPABLE.test(s[i + 1])) { buf += s[i + 1]; i += 2; continue; }
     if (c === '\n') { flush(); parent.append(h('br')); i++; continue; }
     if (c === '`') {
@@ -343,7 +354,14 @@ function renderBlock(b, ctx, lenient = false) {
   switch (b.type) {
     case 'para': { const p = h('p'); inline(p, b.text, ctx, lenient); return p; }
     case 'heading': { const el = h(`h${Math.min(6, b.level)}`, { class: `md-h${b.level}` }); inline(el, b.text, ctx, lenient); return el; }
-    case 'code': return renderCode(b);
+    case 'code': {
+      if (!b.open && b.lang==='mermaid') {
+        const edges=flowEdges(b.code);
+        if (edges) return h('figure',{class:'md-flow'},edges.map(([a,z])=>h('div',null,h('span',null,a),' → ',h('span',null,z))),
+          h('details',null,h('summary',null,'Mermaid'),renderCode(b)));
+      }
+      return renderCode(b);
+    }
     case 'hr': return h('hr');
     case 'quote': { const q = h('blockquote'); b.children.forEach((c, i) => q.append(renderBlock(c, ctx, lenient && i === b.children.length - 1))); return q; }
     case 'list': return renderList(b, ctx, lenient, true);
