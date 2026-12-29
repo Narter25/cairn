@@ -19,7 +19,7 @@ import { route, complete, LlmError, anyEngineConfigured } from './llm.js';
 import { webSearch, readPage, formatSources, domainOf } from './search.js';
 import { getProject } from './project.js';
 import { verifyFiles } from './checks.js';
-import { batchReply, joinText } from '../../web/js/shared/protocol.js';
+import { attemptedOps, batchReply, joinText } from '../../web/js/shared/protocol.js';
 import { prepare, makeBuilder, markersToPlain } from './context.js';
 import { estimateTokens, clip } from './text.js';
 
@@ -358,6 +358,7 @@ async function doSearch(run, plan, text, history) {
 // ───────────── prompts for follow-up passes ─────────────
 const CONTINUE_PROMPT = 'Your previous reply was cut off. Continue exactly where it stopped, without repeating anything or starting over. No incomplete batch was applied. If a file was cut off, send that file again in full (or only the missing parts as <cairn_edit>).';
 const repairPrompt = (fails) => `Some of your file operations could not be applied:\n${fails.map(f => `- ${f.path}: ${f.info}`).join('\n')}\nThe <project> block shows the current state of every file. Send only the corrected operations (use <cairn_edit> with SEARCH text copied exactly from the current file, or the complete file with <cairn_file>). The entire batch was rolled back. Repeat ALL operations with corrections in one batch. Answer with one short sentence and the corrected operations.`;
+const envelopePrompt = (nonce) => `Nothing was applied: your project tags were not inside the block required for this reply. Send ALL operations again in one block, outside any code fence. It starts with the line <cairn_batch id="${nonce}"> (copy the id exactly) and ends with the line </cairn_batch>. Answer with one short sentence and the block.`;
 
 // ───────────── executing a run ─────────────
 async function execute(run) {
@@ -450,6 +451,13 @@ async function execute(run) {
       if (parsed.truncated || result.finish !== 'stop') {
         assistant.finish = result.finish;
         throw new LlmError('Incomplete reply',{kind:'network',partial:true});
+      }
+      // Tags that were not accepted (an invented id, a code fence, no block at all) would be shown as a finished answer
+      // while no file changes. Ask again; still only a block with this reply's id is ever applied.
+      if (plan.projectMode && !parsed.ops.length && pass<2 && attemptedOps(result.text)) {
+        extraTurns = [{role:'assistant',content:result.text},{role:'user',content:envelopePrompt(plan.nonce)}];
+        setPhase(run,'repairing');
+        continue;
       }
       let results;
       if (parsed.ops.length) {

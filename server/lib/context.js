@@ -287,7 +287,7 @@ export function makeBuilder(ctx) {
     if (plan.arithmetic) system+='\nExact local calculation: '+JSON.stringify(plan.arithmetic);
     if (plan.research) system+='\nCompare primary and secondary sources, check publication dates, conflicting claims, independent corroboration and limitations. Distinguish snippets from opened pages.';
     if (plan.projectMode && user.settings?.autoTest) system+='\nFor code changes include a small standalone regression test when feasible. Only self-contained *.test.js or test_*.py scripts can run. No project filesystem or network. Never claim a test passed before the server confirms it.';
-    if (plan.projectMode && plan.nonce) system += `\nPlace ALL operations together, one tag per line, inside exactly one block delimited by the following two lines. No fences, examples, inline tags or commentary inside. Without this block nothing is applied.\n<cairn_batch id="${plan.nonce}">\n</cairn_batch>`;
+    if (plan.projectMode && plan.nonce) system += `\nPlace ALL operations together, one tag per line, inside exactly one block delimited by the following two lines. Copy them exactly: the id is a one-time code for this reply, so never rename or invent it. No fences, examples, inline tags or commentary inside. Without this block nothing is applied.\n<cairn_batch id="${plan.nonce}">\n</cairn_batch>`;
     if (user.settings?.instructions) system += '\nUser preferences, subordinate to safety and the latest request: ' + JSON.stringify(user.settings.instructions);
     if (entry.reasoning === 'prompt') system += promptedReasoning(plan.effort);
 

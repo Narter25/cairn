@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import zlib from 'node:zlib';
-import {batchReply,joinText} from '../web/js/shared/protocol.js';
+import {attemptedOps,batchReply,joinText} from '../web/js/shared/protocol.js';
 import {startServer,Client,ask} from './helpers.js';
 function decodeMail(raw) {
   const head = raw.split(/\r?\n\r?\n/)[0];
@@ -45,6 +45,17 @@ test('only complete authorized batches can modify a project',()=>{
     assert.equal(batchReply(raw,'x').ops.length,0);
   assert.equal(batchReply(batch,'other').ops.length,0);
   assert.equal(batchReply(batch).ops.length,0);
+});
+test('inline code or a closed fence before the block does not drop the files',()=>{
+  for (const lead of ['I wrote `a.js`.','```sh\nnpm start\n```','Fences look like ``` in Markdown.'])
+    assert.equal(batchReply(lead+'\n\n'+batch,'x').ops.length,1,lead);
+  assert.equal(batchReply('~~~\n'+batch,'x').ops.length,0);
+});
+test('only a reply that meant to change files is asked again',()=>{
+  for (const raw of [batch.replace('id="x"','id="made-up"'),'```xml\n'+batch+'\n```','Done:\n'+block])
+    assert.equal(attemptedOps(raw),true,raw);
+  for (const raw of ['The format is:\n```\n'+block+'\n```','Use `'+block.split('\n')[0]+'` tags.','No files here.'])
+    assert.equal(attemptedOps(raw),false,raw);
 });
 test('continuation preserves repeated lines, word parts and indentation',()=>{
   const line='    const item = queue.shift();\n';

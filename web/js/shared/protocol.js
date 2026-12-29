@@ -234,6 +234,26 @@ export function liveDisplay(base,raw,{projectMode=false}={}) {
   return joinText(base,raw);
 }
 
+/** True while a Markdown code fence opened in `text` is still unclosed. */
+function inOpenFence(text) {
+  let open = '';
+  for (const line of text.split('\n')) {
+    const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!m) continue;
+    const [, mark, info] = m;
+    if (!open) { if (mark[0] === '~' || !info.includes('`')) open = mark; }
+    else if (mark[0] === open[0] && mark.length >= open.length && !info.trim()) open = '';
+  }
+  return !!open;
+}
+
+/** True when a reply was meant to change files: a block line anywhere, or a bare tag outside a code fence (a fenced one is a quoted example). */
+export function attemptedOps(raw) {
+  const text = raw.replace(/\r\n/g,'\n');
+  const tag = /^<cairn_(?:file|edit|delete|move) /m.exec(text);
+  return /^<cairn_batch /m.test(text) || (!!tag && !inOpenFence(text.slice(0,tag.index)));
+}
+
 // Only the complete per-turn envelope may authorize file operations.
 export function batchReply(raw,nonce,results=null) {
   const ordinary = {ops:[],display:raw,truncated:false};
@@ -244,7 +264,9 @@ export function batchReply(raw,nonce,results=null) {
   const i = lines.indexOf(start), j = lines.indexOf(end);
   if (i<0 || lines.lastIndexOf(start)!==i) return ordinary;
   const lead = lines.slice(0,i).join('\n');
-  if (/[`~]{3}|<cairn_|`/.test(lead)) return ordinary;
+  // Inline code such as `index.html` is ordinary prose. A stray project tag, or a code fence that is
+  // still open, means that what follows is an example and not an instruction.
+  if (/<cairn_/.test(lead) || inOpenFence(lead)) return ordinary;
   if (j<=i || lines.lastIndexOf(end)!==j || /<\/?cairn_/.test(lines.slice(j+1).join('\n')))
     return {...ordinary,truncated:true};
   const block = lines.slice(i+1,j).join('\n');

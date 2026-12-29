@@ -64,6 +64,13 @@ function plan(body, provider) {
   if (f && (!f[2] || f[2] === provider)) return { status: Number(f[1]) };
   if (/\[\[echo-key\]\]/.test(userText)) return { status: 401, echoKey: true };      // a provider that repeats the key it was sent in its error message
 
+  // [[own-id]]: the first answer puts its files under a block id the model made up; the server then asks again
+  out.ownId = userText.includes('[[own-id]]');
+  if (/Nothing was applied: your project tags/.test(lastText)) {
+    const prev = textOf([...msgs].reverse().find(m => m.role === 'assistant')?.content);
+    return { ...out, delay: 1, text: prev.replace(/^<\/?cairn_batch.*\n?/gm, '') };
+  }
+
   // ── helper calls made by the server itself ──
   if (/short title \(2 to 6 words\)/.test(sys)) return { text: ru ? 'Тестовый чат' : 'Test chat' };
   if (/standalone web search query/.test(sys)) return { text: 'cairn test query' };
@@ -168,7 +175,8 @@ export function startMocks(port = 9100) {
         const body = JSON.parse((await readBody(req)).toString('utf8'));
         const provider = m[1];
         const p = plan(body, provider);
-        const start = body.messages[0].content.match(/<cairn_batch id="[\w-]+">/)?.[0];
+        let start = body.messages[0].content.match(/<cairn_batch id="[\w-]+">/)?.[0];
+        if (start && p.ownId) start = '<cairn_batch id="made-up-1">';
         if (start && p.text?.includes('<cairn_')) {
           const i=p.text.indexOf('<cairn_'), j=p.text.lastIndexOf('</cairn_');
           const end = p.finish==='length'?p.text.length:p.text.indexOf('>',j)+1;

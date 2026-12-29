@@ -680,6 +680,15 @@ describe('projects', () => {
     assert.ok(r.events.some(e => e.event === 'pass'));
     assert.match((await c.get(`/api/chats/${chat.id}/project/file?path=index.html`)).data.content, /Hello again/);
   });
+  it('asks again when the model invents its own block id, instead of showing raw files', async () => {
+    const other = (await c.post('/api/chats', {})).data.chat;
+    const r = await ask(c, other.id, 'Create a small page with a click counter [[own-id]]', { model: 'quartz-1.7' });
+    assert.equal(r.message.status, 'done');
+    assert.ok(r.events.some(e => e.event === 'pass'));
+    assert.match(r.message.text, /⟦cairn\|created\|/);
+    assert.ok(!r.message.text.includes('<cairn_'));
+    assert.equal((await c.get(`/api/chats/${other.id}/project`)).data.files.length, 3);
+  });
   it('supports manual edits, rename, versions, restore and ZIP download', async () => {
     const put = await c.put(`/api/chats/${chat.id}/project/file`, { path: 'notes/readme.md', content: '# Hi\n' });
     assert.equal(put.status, 200);
