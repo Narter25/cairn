@@ -13,6 +13,7 @@ import * as chats from './chats.js';
 import * as files from './files.js';
 import * as push from './push.js';
 import * as auth from './auth.js';
+import {nameNewPage,pagePath} from './names.js';
 import { planTurn, queryFrom } from './plan.js';
 import { route, complete, LlmError, anyEngineConfigured } from './llm.js';
 import { webSearch, readPage, formatSources, domainOf } from './search.js';
@@ -391,7 +392,7 @@ async function execute(run) {
     plan.strict = run.o.strict;
     plan.contextDemand = userMsg.text.length/3 + metas.reduce((n,m)=>n+(m.chars || 0)/3,0);
     if (plan.projectMode) plan.nonce = rid(15);
-    if (run.mode !== 'continue' && run.o.research && !['disabled','forbidden'].includes(plan.search.reason)) {
+    if (run.mode !== 'continue' && run.o.research && !['disabled','forbidden','project','local'].includes(plan.search.reason)) {
       plan.search.mode = 'yes'; plan.search.reason = 'explicit'; plan.research = true;
     }
     run.plan = plan;
@@ -453,7 +454,11 @@ async function execute(run) {
       let results;
       if (parsed.ops.length) {
         setPhase(run,'applying');
+        const renamed=project.empty && nameNewPage(parsed.ops,userMsg.text);
         const check = async (work,changes)=>{
+          if (!work['index.html'] && changes.some(c=>c.op==='create' && pagePath(c.path)) &&
+              Object.keys(work).filter(pagePath).length>1)
+            return 'Multi-page projects need a root index.html. Include it as the main page in the same batch.';
           if (!changes.some(c=>/\.(?:[cm]?js|py|json)$/i.test(c.to||c.path))) return;
           setPhase(run,'testing');
           const tests = await verifyFiles(work,changes,{signal:run.ctrl.signal,execute:user.settings?.autoTest===true});
@@ -462,6 +467,7 @@ async function execute(run) {
           if (fail) return `${fail.name} ${fail.kind}: ${fail.output.slice(0,750)}`;
         };
         results = (await project.applyOps(parsed.ops,{msgId:assistant.id,expected:run.projectBefore,signal:run.ctrl.signal,check})).results;
+        if (renamed) results[renamed.index].path=renamed.to;
       }
       const fails = parsed.ops.map((op,i)=>({path:op.path || op.from || '?',...results[i]})).filter(r=>r.status==='failed');
       if (fails.length && pass<2) {
@@ -490,7 +496,7 @@ function projectInfo(run) {
   const added = p.version - run.projectBefore;
   const prev = run.prevProject;
   const own = added > 0 ? p.d.history.slice(-added).flatMap(h => h.changes || []) : [];
-  const changes = [...(prev?.changes || []), ...own];
+  const changes = [...(prev?.changes || []), ...own.map(c=>({...c,size:p.files[c.to || c.path]?.size}))];
   return { before: prev?.before ?? run.projectBefore, after: p.version, changed: !!(prev?.changed) || added > 0, changes };
 }
 

@@ -87,7 +87,7 @@ export function createModelPicker({ getChat, onChange } = {}) {
   const chip = h('button', { type: 'button', class: 'mp-chip', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: () => (pop ? closePop() : openPop()) });
   const el = h('div', { class: 'model-picker' }, chip);
   const caption = h('span', { class: 'mp-caption' });
-  chip.append(caption, icon('chevron-down', { size: 16 }));
+  chip.append(icon('layers', { size: 19, cls: 'mp-compact' }), caption, icon('chevron-down', { size: 16 }));
   let chipKey = '';
   let pop = null;
 

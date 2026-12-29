@@ -369,3 +369,69 @@ test('the public name is independent of route identifiers in the model prompt', 
     assert.ok(!text.includes('private-endpoint'));
   }
 });
+
+test('1.4 Russian project instructions request a long file response without web results',()=>{
+  const model={efforts:['low','medium','high'],maxOutput:24000};
+  const turn=text=>planTurn({text,model,hasProject:true});
+  for (const text of ['Поправь счётчик','Убери последний пункт','Замени курсор','Переделай','Увеличь','Мне замени курсор','Поправь счётчик, не меняй дизайн',
+      'Не работает','Кнопки не работают','Пожалуйста, поправьте фон','Уменьшите отступ']) {
+    const plan=turn(text);
+    assert.ok(plan.projectMode && plan.expectLong && plan.intent==='code',text);
+    assert.equal(plan.effort,'high',text);
+    assert.ok(plan.maxTokens>1800,text);
+    assert.equal(plan.search.mode,'off',text);
+  }
+  for(const text of ['Почему не работает кнопка?', 'Только объясни, как убрать курсор', 'Объясни, как заменить курсор',
+    'Всё работает исправно','Как мне увеличить шрифт?',
+    'Не нужно увеличивать шрифт', 'Не заменяй файл', 'Не добавляй ничего', 'Без изменений, переделай пример'])
+    assert.equal(turn(text).projectMode,false,text);
+  assert.equal(planTurn({text:'Увеличь',model,attachKinds:['archive']}).projectMode,true);
+  assert.equal(planTurn({text:'Убери молоко из списка',model}).projectMode,false);
+  assert.equal(planTurn({text:'Не работает счётчик воды',model}).projectMode,false);
+});
+test('1.4 local words do not trigger search, genuine news and rates still do',()=>{
+  for (const text of ['Счётчик','Почему не работает счетчик посетителей?', 'Курсор не двигается', 'последний пункт', 'Объясни последний пункт этого списка подробнее?'])
+    assert.equal(decideSearch(text,'high',true).mode,'off',text);
+  for (const text of ['Последние новости', 'Счёт матча Ливерпуля','Курс доллара сегодня','Последний релиз Node.js'])
+    assert.equal(decideSearch(text,'high',true).mode,'yes',text);
+  assert.equal(decideSearch('Найди в интернете документацию по CSS','high',true,true).mode,'yes');
+  assert.equal(decideSearch('Найди в интернете документацию по CSS','high',false,true).mode,'off');
+});
+test('1.4 name selection preserves explicit paths, self references, assets and multiple pages',async()=>{
+  const {nameNewPage,topicName,disposition}=await import('../server/lib/names.js');
+  const op=(path='index.html',content='<title>Expenses</title>')=>({type:'file',content,path,index:0});
+  assert.equal(nameNewPage([op(),op('app.js','')],'Create an expense tracker').to,'expense-tracker.html');
+  assert.equal(nameNewPage([op()],'Создай сайт «Расходы.html»').to,'Расходы.html');
+  assert.equal(nameNewPage([op('calc.html')],'Создай калькулятор'),undefined);
+  assert.equal(nameNewPage([op(),op('pages/info.html')],'Create a blog'),undefined);
+  assert.equal(nameNewPage([op('pages/index.html')],'Create a blog'),undefined);
+  assert.equal(nameNewPage([op(),op('app.js','return "index.html"')],'Create a blog'),undefined);
+  assert.equal(topicName('../Итоги 2026.pdf'),'Итоги-2026');
+  assert.doesNotMatch(disposition('отчёт\r\n".zip'),/[^\x20-\x7e]/);
+});
+test('1.4 temporary documents are session-bound, expire and can be revoked',async()=>{
+  const {stageDownload,getDownload,clearDownloads}=await import('../server/lib/downloads.js');
+  const now=Date.now();
+  const ticket=stageDownload('one','file.pdf',{data:Buffer.from('content')},now);
+  const id=ticket.url.split('/').pop();
+  assert.equal(getDownload('two',id),null);
+  assert.ok(getDownload('one',id,ticket.expires-1));
+  assert.equal(getDownload('one',id,ticket.expires),null);
+  clearDownloads('one');
+  assert.equal(getDownload('one',id),null);
+});
+
+test('1.4 online checks refuse a simulated endpoint and do not silently pass without keys',async()=>{
+  const {spawnSync}=await import('node:child_process');
+  const check=(flag,endpoint='')=>spawnSync(process.execPath,['tools/live-140.mjs',flag],{encoding:'utf8',
+    env:{PATH:process.env.PATH,TMPDIR:os.tmpdir(),CAIRN_ENV_FILE:'/nonexistent',CAIRN_TEST_PROVIDER_BASE:endpoint}});
+  const offline=check('--check');
+  assert.equal(offline.status,0,offline.stderr);
+  assert.equal(offline.stdout.match(/Prepared only/g)?.length,2);
+  const missing=check('--live');
+  assert.equal(missing.status,2);
+  assert.match(missing.stderr,/No configured provider keys/);
+  const redirected=check('--live','http://127.0.0.1:1');
+  assert.equal(redirected.status,2);
+  assert.match(redirected.stderr,/Refusing to use a test endpoint/);
+});

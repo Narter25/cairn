@@ -53,7 +53,6 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
   const att = createAttachments({ getChatId: () => chatId, onChange: () => { persistParts(); paintAll(); } });
 
   const ta = h('textarea', { class: 'cmp-input', rows: 1, enterkeyhint: 'send', autocomplete: 'off' });
-  autosize(ta, Math.round(Math.min(360, Math.max(120, innerHeight * 0.4))));
   const recHost = h('div', { class: 'cmp-rec' });
   const note = h('div', { class: 'cmp-note', hidden: true, role: 'status' });
   const attachBtn = iconButton('plus', { cls: 'cmp-btn', onclick: () => onAttach() });
@@ -73,6 +72,7 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
   const limit = () => { const { model } = selection(); const q = model ? quotaView(model) : null; return q?.blocked ? { model, q } : null; };
   const canSend = () => !!(ta.value.trim() || att.ids().length) && !uploadBlocked(att.items(),unfinished) && (!limit() || (!att.items().length && parseCommand(ta.value.trim()))) && !reason && !sending;
   function paintSend() {
+    card.classList.toggle('compact', !ta.value && !att.items().length);
     const running = !!isRunning?.();
     const mode = running ? 'stop' : (ta.value.trim() || att.ids().length) ? 'send' : 'live';
     micBtn.disabled = running || sending || S.features.asr === false;
@@ -98,9 +98,13 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
     } else if (reason) note.append(icon('info', { size: 16 }), h('span', null, reason));
     note.hidden = !note.childNodes.length;
   }
+  const narrow = matchMedia('(max-width: 430px)');
+  narrow.addListener(paintStatic);
+  offs.push(() => narrow.removeListener(paintStatic));
   function paintStatic() {
     ta.placeholder = placeholder ?? t('composer.placeholder', { name: S.app.assistant || 'Cairn' });
     ta.setAttribute('aria-label', ta.placeholder);
+    if (!placeholder && narrow.matches) ta.placeholder = getLang()==='ru' ? 'Сообщение…' : 'Message…';
     for (const [b, key] of [[attachBtn, 'composer.attach'], [micBtn, 'composer.mic']]) { b.title = t(key); b.setAttribute('aria-label', t(key)); }
     const noAsr = S.features.asr === false;
     if (noAsr) { micBtn.title = t('composer.no_asr'); }
@@ -121,12 +125,13 @@ export function createComposer({ chatId = null, getChat, onSend, onStop, isRunni
     offs.push(()=>window.removeEventListener(event,persistDraft));
   }
   ta.addEventListener('input', () => { saveDraft(); paintSend(); });
+  autosize(ta, Math.round(Math.min(360, Math.max(120, innerHeight * 0.4))));
   ta.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
     const mod = e.ctrlKey || e.metaKey;
     if (mod || (!e.shiftKey && !e.altKey && enterSends())) { e.preventDefault(); submit(); }
   });
-  const setText = (v) => { ta.value = v || ''; ta.fit?.(); saveDraft(); paintSend(); };
+  const setText = (v) => { ta.value = v || ''; saveDraft(); paintSend(); ta.fit?.(); };
 
   async function submit({ text, voice = false } = {}) {
     const value = (text ?? ta.value).trim();

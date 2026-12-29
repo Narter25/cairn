@@ -269,6 +269,12 @@ export function initNotifications(); export function pushSupported(); export fun
 
 English UI by default with an EN/RU switch (replies follow the user's language — that is the server's job). Claude-like calm style, no copying of Claude's artwork or wording. Home: small animated logo + greeting, no prompt chips. Hamburger top-left opens the chat sidebar; three-dots top-right opens Rename / Pin / Share / Delete (+ Export). Messages can be selected and copied; own messages can be edited; replies can be copied, read aloud, regenerated, and show reasoning/info. Quota per model is visible and a model with no messages left is blocked for **all** chats until the window resets (shown with a countdown). Work continues on the server when the tab is closed; reopening restores the state (`GET /api/chats/:id` → `run`). Liquid Glass buttons are on by default and switchable in Settings → Appearance (also performance mode). Everything must work on a phone (Chrome Android, via Termux on the same device) and on desktop.
 
+## 1.4.0 compatibility notes
+
+- The original raw export is unchanged. For WebView, `POST /api/documents` also accepts `{format,body,chatId,fileId?,delivery:"link"}`. HTTP 201 returns `{url,name,size,expires}`. The same signed-in session may fetch `GET /api/documents/:ticket` for 15 minutes. Expiry is in Unix milliseconds. The server keeps a bounded in-memory copy and clears it on logout or restart.
+- ZIP, individual file and document downloads send an ASCII `filename` fallback and UTF-8 `filename*`. Shared text files also accept `&download=1` under the same share permissions. A historical file download can include `v` and `branch` to avoid opening a different branch.
+- An inline undo posts `{version,expected,branch,messageId}` to `/api/chats/:id/project/restore`. The server checks ownership of the entire revision range, the active branch and the current version. A stale card gets HTTP 409. Restoring version zero creates an empty new revision. The explicit history operation still accepts `{version}`.
+
 ## 1.3.0 extensions
 
 * `GET /api/history?q=...` searches message text in active and archived threads. Results contain `id, mid, branch, title, text`. Temporary chats are excluded.

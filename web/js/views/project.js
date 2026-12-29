@@ -17,7 +17,7 @@ register({
   en: {
     'project.title': 'Project', 'project.tab.preview': 'Preview', 'project.tab.code': 'Code', 'project.tab.changes': 'Changes', 'project.tab.history': 'History',
     'project.updating': 'Updating…', 'project.empty': 'No files yet', 'project.empty_hint': 'Ask for an app, a page or a script and the files will appear here.',
-    'project.no_preview': 'Nothing to preview', 'project.no_preview_hint': 'This project has no web page (index.html). Open the code to see the files.', 'project.open_code': 'Open the code',
+    'project.no_preview': 'Nothing to preview', 'project.no_preview_hint': 'This project has no web page. Open the code to see the files.', 'project.open_code': 'Open the code',
     'project.preview_failed': 'Couldn’t start the preview', 'project.reload': 'Reload', 'project.new_tab': 'Open in a new tab', 'project.zip': 'Download ZIP', 'project.actions': 'Actions',
     'project.device.desktop': 'Desktop', 'project.device.tablet': 'Tablet', 'project.device.phone': 'Phone',
     'project.console': 'Console', 'project.console_empty': 'Nothing logged yet', 'project.console_clear': 'Clear', 'project.fix_errors': 'Ask to fix',
@@ -44,7 +44,7 @@ register({
   ru: {
     'project.title': 'Проект', 'project.tab.preview': 'Просмотр', 'project.tab.code': 'Код', 'project.tab.changes': 'Изменения', 'project.tab.history': 'История',
     'project.updating': 'Обновляю…', 'project.empty': 'Файлов пока нет', 'project.empty_hint': 'Попросите приложение, страницу или скрипт — файлы появятся здесь.',
-    'project.no_preview': 'Нечего показывать', 'project.no_preview_hint': 'В проекте нет веб-страницы (index.html). Откройте код, чтобы увидеть файлы.', 'project.open_code': 'Открыть код',
+    'project.no_preview': 'Нечего показывать', 'project.no_preview_hint': 'В проекте нет веб-страницы. Откройте код, чтобы увидеть файлы.', 'project.open_code': 'Открыть код',
     'project.preview_failed': 'Не удалось запустить просмотр', 'project.reload': 'Перезагрузить', 'project.new_tab': 'Открыть в новой вкладке', 'project.zip': 'Скачать ZIP', 'project.actions': 'Действия',
     'project.device.desktop': 'Компьютер', 'project.device.tablet': 'Планшет', 'project.device.phone': 'Телефон',
     'project.console': 'Консоль', 'project.console_empty': 'Пока пусто', 'project.console_clear': 'Очистить', 'project.fix_errors': 'Попросить исправить',
@@ -213,7 +213,7 @@ export function createProjectPanel({ chatId, onClose, mode = 'owner', token = nu
   }
 
   // ───── data ─────
-  const hasPage = () => !!entry || files.some((f) => /^index\.html?$/i.test(f.path));
+  const hasPage = () => !!entry || files.some((f) => /\.html?$/i.test(f.path));
   const exists = (p) => files.some((f) => f.path === p);
 
   async function loadFile(path) {
@@ -253,10 +253,10 @@ export function createProjectPanel({ chatId, onClose, mode = 'owner', token = nu
   }
   const busyOr = (e) => { if (e?.code === 'busy') toast(t('project.busy'), { type: 'error' }); else reportError(e); };
 
-  function downloadZip() { saveAs(urls.projectZip(chatId), 'project.zip'); }
-  async function downloadFile(f) {
-    if (shared) { const x = await loadFile(f.path); saveAs(new Blob([x.content ?? ''], { type: 'text/plain;charset=utf-8' }), baseName(f.path)); }
-    else saveAs(urls.projectFile(chatId, f.path, { download: 1 }), baseName(f.path));
+  function downloadZip() { saveAs(urls.projectZip(chatId)); }
+  function downloadFile(f) {
+    const url = shared ? urls.sharedFile(token,f.path)+'&download=1' : urls.projectFile(chatId,f.path,{download:1});
+    saveAs(url,baseName(f.path));
   }
   function askAbout(path) { emit('composer:fill', { text: t('project.ask_about', { path }), chatId }); if (!isWide()) close(); }
 
@@ -581,7 +581,7 @@ export function createProjectPanel({ chatId, onClose, mode = 'owner', token = nu
     }
 
     function pickDefault() {
-      const f = files.find((x) => x.path === entry) || files.find((x) => /^index\.html?$/i.test(x.path)) || files[0];
+      const f = files.find((x) => x.path === entry) || files.find((x) => /^index\.html?$/i.test(x.path)) || files.find((x) => /\.html?$/i.test(x.path)) || files[0];
       return showFile(f ? f.path : null);                // narrow panels show it full width, with a back arrow to the file list
     }
     function show() {
@@ -720,7 +720,7 @@ export function createProjectPanel({ chatId, onClose, mode = 'owner', token = nu
   offs.push(onLang(() => { paintStatic(); if (!views.code?.dirty()) rebuildViews(); }));
   return {
     el,open,close,dirty:()=>!!views.code?.dirty(),toggle() { if (isOpen) close(); else open({}); }, isOpen: () => isOpen,
-    update(p = {}) { applyState({ version: p.version, files: p.files }); },
+    update(p = {}) { applyState({ version: p.version, files: p.files, entry: p.entry ?? null }); },
     setRunning(b) { running = !!b; pill.hidden = !running; el.classList.toggle('is-running', running); for (const v of Object.values(views)) v.setRunning?.(); },
     destroy() {
       destroyed = true; offs.forEach((f) => f());

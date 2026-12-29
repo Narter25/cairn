@@ -282,10 +282,15 @@ const nap = (ms, signal) => new Promise((resolve) => {
 /** One walk down the chain. Returns the finished reply, or null (with `failures` filled in) when no engine worked. */
 async function walkChain({ model, plan, build, signal, hooks, failures, t0 }) {
   // Prefer room for reasoning and source files without losing the last configured fallback.
-  const detailed = plan.expectLong || ['high', 'max'].includes(plan.effort);
+  const codeEdit = !!plan.projectMode || (model.family === 'topaz' && plan.intent === 'code');
+  const detailed = codeEdit || plan.expectLong || ['high', 'max'].includes(plan.effort);
   const compact = e => Number(!!e.tpm || (e.maxOutput || Infinity) < 6000 || (e.promptBudget || 30000) < 12000);
-  const score = e=>compact(e)*(detailed?3:0) - (e.skills?.includes(plan.intent)?2:0)
-    - (plan.contextDemand>10000 && e.promptBudget>=plan.contextDemand?1:0);
+  // Budget first on file edits. A specialist tag must not put a small
+  // route ahead of a full one or override native reasoning on Topaz.
+  const score = e => compact(e)*(codeEdit ? 12 : detailed ? 3 : 0)
+    + (codeEdit && model.family==='topaz' && e.reasoning!=='native' ? 5 : 0)
+    - (e.skills?.includes(plan.intent) ? 2 : 0)
+    - (plan.contextDemand>10000 && e.promptBudget>=plan.contextDemand ? 1 : 0);
   const chain = [...model.chain].sort((a,b)=>score(a)-score(b));
   for (const entry of chain) {
     if (plan.providers && !plan.providers.includes(entry.provider)) continue;

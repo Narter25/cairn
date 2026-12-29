@@ -1,9 +1,10 @@
 // Chat view: message list, live replies over SSE (survives reloads and other tabs), message actions, editing,
 // the project panel next to the conversation and the composer.
-import { h, icon, iconButton, button, openMenu, openModal, saveAs, toast, copyText, autosize, rafThrottle, isTouch, onBack } from '../ui.js';
+import { h, icon, iconButton, button, openMenu, openModal, confirmDialog, saveAs, toast, copyText, autosize, rafThrottle, isTouch, onBack } from '../ui.js';
 import { register, t, getLang, onLang, fmtDate, fmtClock, fmtDuration, errorText } from '../i18n.js';
 import { on, setting, setQuota, upsertChat, navigate, reportError, modelLabel, applyPayload, setBilling, takeProjectIntent } from '../state.js';
-import { api, request, openRun } from '../api.js';
+import { fileCard } from '../file-card.js';
+import { api, urls, openRun } from '../api.js';
 import { logo } from '../logo.js';
 import { MarkdownView, replyToCopyText } from '../markdown.js';
 import { liveDisplay } from '../shared/protocol.js';
@@ -91,7 +92,34 @@ export async function startNewChat(p = {}) {
 }
 
 export function mountChat(slot, chatId) {
-  let branches=[],branch='main';
+  let branches=[],branch='main',revision=0,hasPage=false,projectSeq=0,undoing=false;
+  async function undoChanges(msg) {
+    if (undoing || run || sending || dirtyProject()) return;
+    const {before,after}=msg.project;
+    const fromBranch=branch;
+    const ok=await confirmDialog({
+      title:tr('Откатить изменения?','Undo these changes?'),
+      text:before ? tr(`Вернуть проект к версии ${before}? Текущая версия останется в истории.`,`Restore version ${before}? The current version stays in history.`)
+        : tr('В проекте снова не будет файлов. Эта версия останется в истории.','The project will be empty again. This version stays in history.'),
+      confirm:tr('Откатить','Undo')});
+    if (!ok || destroyed || branch!==fromBranch || undoing || run || sending || dirtyProject()) return;
+    undoing=true;
+    refreshChrome();
+    try {
+      const updated=await api.post(`/api/chats/${chatId}/project/restore`,{
+        version:before,expected:after,branch:fromBranch,messageId:msg.id
+      });
+      if (destroyed || branch!==fromBranch) return;
+      projectSeq++;
+      setProject(updated);
+      if (!updated.files.length) panel?.close();
+      toast(tr('Изменения отменены. Версия сохранена в истории.','Undone. This version stays in history.'));
+    } catch (e) {
+      if (e.code==='project_changed') toast(tr('Проект уже изменился. Сравните версии в истории.','The project changed. Compare versions in History.'));
+      else reportError(e);
+      if (!destroyed) refreshProject();
+    } finally { undoing=false; if (!destroyed) refreshChrome(); }
+  }
   function dirtyProject() {
     if (!panel?.dirty()) return false;
     toast(tr('Сохраните изменения файла или отмените их в редакторе.','Save or discard the draft in the file editor first.'));
@@ -228,12 +256,40 @@ export function mountChat(slot, chatId) {
     const think = h('details', { class: 'a-think', hidden: true },
       h('summary', { onclick: () => { userToggled = true; } }, icon('bulb', { size: 15 }), thinkLabel, icon('chevron-down', { size: 14, cls: 'think-chev' })), thinkBody);
     const body = h('div', { class: 'a-text' });
-    const md = new MarkdownView(body, { sources: [], marker: (mk) => markerCard({ ...mk, chatId }) });
+    const md = new MarkdownView(body, { sources: [], marker: (mk) => {
+      const change=msg.project?.changes?.find(c=>(c.to || c.path)===mk.path && c.op!=='delete');
+      if (!mk.streaming && change && ['created','updated','edited'].includes(mk.kind)) {
+        const path=mk.path;
+        const file=urls.projectFile(chatId,path,{download:1,v:msg.project.after,branch});
+        return fileCard({name:path,size:change.size,detail:mk.info,kind:'code',
+          onOpen:()=>openPanel({path,tab:'code'}),download:()=>saveAs(file,path.split('/').pop())});
+      }
+      return markerCard({ ...mk, chatId });
+    }});
+    const exported=h('div',{class:'exported-files'});
+    const revisionCard=h('div',{class:'revision-card',hidden:true});
+    let revisionKey='', actionKey='', lastBody, lastStreaming, lastSourceList;
+    function paintRevision() {
+      const p=msg.project;
+      const show=p?.changed && p.after===revision && vm.status==='done';
+      revisionCard.hidden=!show;
+      if (!show) return;
+      const locked=!!(run || sending || undoing);
+      const key=[p.after,locked,hasPage,projectCount,getLang()].join('|');
+      if (key===revisionKey) return;
+      revisionKey=key;
+      const preview=tr('Предпросмотр','Preview');
+      revisionCard.replaceChildren(
+        h('span',{class:'rev-label'},icon('diff',{size:16}),tr('Изменения проекта','Project changes')+' · v'+p.after),
+        h('div',{class:'rev-actions'},
+          button(preview,{cls:'rev-preview',icon:hasPage?'eye':'code',disabled:!projectCount,onclick:()=>openPanel({tab:hasPage?'preview':'code'})}),
+          button(tr('Откатить','Undo'),{cls:'rev-undo',icon:'undo',disabled:locked,onclick:()=>undoChanges(msg)})));
+    }
     const delivery=h('small',{class:'route-notice',hidden:true});
     const sourcesEl = h('div', { class: 'a-sources', hidden: true });
     const errEl = h('div', { class: 'a-error', hidden: true });
     const actions = h('div', { class: 'msg-actions a-actions', hidden: true });
-    const el = h('article', { class: 'msg assistant', dataset: { id: first.id, status: first.status } }, status, think, body, delivery, sourcesEl, errEl, actions);
+    const el = h('article', { class: 'msg assistant', dataset: { id: first.id, status: first.status } }, status, think, body, revisionCard, exported, delivery, sourcesEl, errEl, actions);
 
     function paintThink(thinking) {
       const ms = thinking ? Date.now() - (vm.startedAt || Date.now()) : (vm.reasoningMs || (vm.textStartedAt && vm.startedAt ? vm.textStartedAt - vm.startedAt : 0));
@@ -271,6 +327,9 @@ export function mountChat(slot, chatId) {
       const isLast = msg.id === lastAssistantId();
       const hasText = !!(msg.text || '').trim();
       const speaking = speakingId() === msg.id;
+      const key=[isLast,hasText,speaking,isLast && !!(run || sending),getLang()].join('|');
+      if (actionKey===key) return;
+      actionKey=key;
       const copyBtn = act('copy', t('common.copy'), () => doCopy(copyBtn, replyToCopyText(msg.text)));
       speakBtn = act(speaking ? 'stop' : 'volume', t(speaking ? 'chat.stop_reading' : 'chat.read_aloud'), () => speak({ id: msg.id, text: msg.text }), speaking ? 'active' : '');
       const exportBtn=act('download',tr('Сохранить документ','Save document'),async()=>{
@@ -283,10 +342,30 @@ export function mountChat(slot, chatId) {
             for (const file of [null,...sources.slice(-3)]) choices.push({
               label:file ? '+ '+file.name : format.toUpperCase(),
               onClick:async()=>{
+                if (exportBtn.disabled) return;
+                const origin=branch;
+                exportBtn.disabled=true;
                 try {
-                  const res=await request('POST','/api/documents',{body:{format,body:replyToCopyText(msg.text),fileId:file?.id},raw:true});
-                  saveAs(await res.blob(),'Cairn.'+format);
+                  const create=()=>api.post('/api/documents',{format,chatId,title:chat?.title,
+                    delivery:'link',body:replyToCopyText(msg.text),fileId:file?.id});
+                  let documentFile=await create();
+                  if (destroyed || branch!==origin || !el.isConnected) return;
+                  let busy=false;
+                  async function download() {
+                    if (busy) return;
+                    busy=true;
+                    try {
+                      if (Date.now()>=documentFile.expires) documentFile=await create();
+                      if (!destroyed && origin===branch && el.isConnected) saveAs(documentFile.url,documentFile.name);
+                    } catch(e) { reportError(e); } finally { busy=false; }
+                  }
+                  const card=fileCard({...documentFile,download});
+                  card.dataset.format=format;
+                  const previous=exported.querySelector('[data-format="'+format+'"]');
+                  if (previous) previous.replaceWith(card); else exported.append(card);
+                  await download();
                 } catch(e) { reportError(e); }
+                finally { exportBtn.disabled=false; }
               }
             });
           }
@@ -310,8 +389,13 @@ export function mountChat(slot, chatId) {
         if (thinking && !timer) timer = setInterval(() => paintThink(true), 1000);
         else if (!thinking && timer) { clearInterval(timer); timer = 0; }
       } else { think.hidden = true; if (timer) { clearInterval(timer); timer = 0; } }
-      md.setOptions({ sources: vm.sources || [] });
-      md.set(vm.text || '', { streaming: running });
+      // Stream phases can change while the visible text stays the same, especially
+      // when a long file batch is being buffered. Do not parse it again.
+      if (lastBody!==vm.text || lastStreaming!==running || lastSourceList!==vm.sources) {
+        lastBody=vm.text; lastStreaming=running; lastSourceList=vm.sources;
+        md.setOptions({ sources: vm.sources || [] });
+        md.set(vm.text || '', { streaming: running });
+      }
     }
     function update(next) {
       vm = next;
@@ -331,6 +415,7 @@ export function mountChat(slot, chatId) {
       delivery.textContent=labels.join(' · ');
       paintSources(vm.sources);
       paintError();
+      paintRevision();
       actions.hidden = running;
       if (!running) paintActions();
     }
@@ -345,7 +430,7 @@ export function mountChat(slot, chatId) {
     update(vmFromMsg(msg));
     return {
       el, id: first.id, update, paintSpeak, setMsg(m) { msg = m; },
-      refreshChrome() { if (!vm) return; lastErr = null; paintError(); if (vm.status !== 'running') paintActions(); },
+      refreshChrome() { if (!vm) return; paintRevision(); paintError(); if (vm.status !== 'running') paintActions(); },
       destroy() { pending.delete(renderBody); if (timer) clearInterval(timer); }
     };
   }
@@ -373,8 +458,19 @@ export function mountChat(slot, chatId) {
   }
 
   // ───── live run ─────
+  // The server retains the full batch. Once its opening line is complete, the
+  // visible prefix stays fixed until a snapshot, a repair pass or the final reply.
+  function displayed(r) {
+    if (r.masked != null) return r.masked;
+    const shown=liveDisplay(r.base,r.raw,{projectMode:r.projectMode});
+    if (r.projectMode && shown.length < r.base.length+r.raw.length) {
+      r.masked=shown;
+      r.raw='';
+    }
+    return shown;
+  }
   const vmFromRun = () => ({
-    route:run.route,status: 'running', text: liveDisplay(run.base, run.raw, { projectMode: run.projectMode }), phase: run.phase, query: run.query, reasoning: run.reasoning,
+    route:run.route,status: 'running', text: displayed(run), phase: run.phase, query: run.query, reasoning: run.reasoning,
     reasoningMs: run.reasoningMs, startedAt: run.startedAt, textStartedAt: run.textStartedAt, sources: run.sources
   });
   const paint = rafThrottle(() => { if (!run) return; views.get(run.msgId)?.update(vmFromRun()); follow(); });
@@ -388,7 +484,7 @@ export function mountChat(slot, chatId) {
     const live = (fn) => (d) => { if (run === r) { fn(d || {}); paint(); } };
     r.handle = openRun(runId, {
       snapshot: live((d) => {
-        Object.assign(r, { msgId: d.msgId || r.msgId, base: d.base || '', raw: d.raw || '', reasoning: stages(d),route:d.route, reasoningMs: d.reasoningMs || 0, sources: d.sources || [], query: d.query || '', projectMode: !!d.projectMode, startedAt: d.startedAt || r.startedAt });
+        Object.assign(r, { masked:null, msgId: d.msgId || r.msgId, base: d.base || '', raw: d.raw || '', reasoning: stages(d),route:d.route, reasoningMs: d.reasoningMs || 0, sources: d.sources || [], query: d.query || '', projectMode: !!d.projectMode, startedAt: d.startedAt || r.startedAt });
         if (d.phase) r.phase = d.phase;
         if (r.raw && !r.textStartedAt) r.textStartedAt = Date.now();
       }),
@@ -397,8 +493,13 @@ export function mountChat(slot, chatId) {
       route:live(d=>{r.route=d;}),
       status: live((d) => { if (d.query) r.query = d.query; if (d.phase) r.phase = d.phase; }),
       sources: live((d) => { r.sources = d.items || []; if (d.query) r.query = d.query; }),
-      text: live((d) => { if (!r.textStartedAt) r.textStartedAt = Date.now(); r.raw += d.d || ''; }),
-      pass: live((d) => { r.base = d.base || ''; r.raw = ''; }),
+      text: d => {
+        if (run!==r || r.masked!=null || !d?.d) return;
+        r.textStartedAt ||= Date.now();
+        r.raw += d.d;
+        paint();
+      },
+      pass: live((d) => { r.masked=null; r.base = d.base || ''; r.raw = ''; }),
       done: (d) => finish(r, d),
       gone: () => { if (run === r) { run = null; loadChat(); } }
     });
@@ -430,6 +531,7 @@ export function mountChat(slot, chatId) {
       detachRun();
       renderAll(); scrollToBottom(false);
       upsertChat(r.chat);
+      projectSeq++;
       setProject(r.project);
       if (wantPreview) { wantPreview = false; if (projectCount) openPanel({ tab: 'preview' }); }
       if (r.run?.id) attachRun(r.run.id, [...messages].reverse().find(m => m.role === 'assistant')?.id);
@@ -463,14 +565,18 @@ export function mountChat(slot, chatId) {
   }
   function setProject(p) {
     projectCount = p?.files?.length || 0;
-    if (projectCount) ensurePanel().update({ version: p.version, files: p.files });
+    revision=p?.version || 0;
+    hasPage=!!p?.files?.some(f=>/\.html?$/i.test(f.path));
+    refreshChrome();
+    if (projectCount) ensurePanel().update(p);
     else panel?.update({ version: p?.version || 0, files: [] });
     syncTopbar();
   }
   async function refreshProject({ autoOpen = false } = {}) {
+    const seq=++projectSeq,origin=branch;
     try {
       const p = await api.get(`/api/chats/${chatId}/project`);
-      if (destroyed) return;
+      if (destroyed || seq!==projectSeq || origin!==branch) return;
       const fresh = !panel;
       setProject(p);
       if (autoOpen && fresh && projectCount && matchMedia('(min-width: 1100px)').matches) openPanel({ tab: 'preview' });

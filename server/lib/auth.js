@@ -16,6 +16,7 @@ const scrypt = promisify(crypto.scrypt);
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
 export const COOKIE = 'cairn_sid';
 
+import {clearDownloads} from './downloads.js';
 const usersDoc = openDoc(path.join(cfg.dataDir, 'users.json'), { users: {} });
 const sessionsDoc = openDoc(path.join(cfg.dataDir, 'sessions.json'), { s: {} });
 const challengeDoc = openDoc(path.join(cfg.dataDir, 'challenges.json'), { c: {} });
@@ -252,6 +253,7 @@ export function trackStream(req,res) {
   res.once('close',()=>{clearInterval(check); set.delete(res); if(!set.size) streams.delete(key);});
 }
 export function destroySession(hash) {
+  clearDownloads(hash);
   for (const res of streams.get(hash)||[]) res.end();
   streams.delete(hash);
   delete sessionsDoc.data.s[hash]; sessionsDoc.save();

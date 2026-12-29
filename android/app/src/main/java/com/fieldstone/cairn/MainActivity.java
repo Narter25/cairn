@@ -189,7 +189,6 @@ public class MainActivity extends Activity {
     private String saveUrl;
     private String saveCookie;
     private String saveAgent;
-    private String saveName;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -1380,14 +1379,15 @@ public class MainActivity extends Activity {
 
     /** Downloads (project archives, chat exports) are saved through the system "save as" dialog: no storage permission needed. */
     private void startSave(String url, String agent, String disposition, String mime) {
-        if (url == null || !url.startsWith(serverUrl + "/")) {
+        if (url == null || serverUrl.isEmpty() || !url.startsWith(serverUrl + "/") || !isOurs(Uri.parse(url))) {
             Toast.makeText(this, R.string.download_unsupported, Toast.LENGTH_LONG).show();
             return;
         }
+        if (saveUrl != null) return; // A second download must not replace the file in an open picker.
         saveUrl = url;
         saveAgent = agent;
         saveCookie = CookieManager.getInstance().getCookie(url);
-        saveName = URLUtil.guessFileName(url, disposition, mime);
+        String saveName = DownloadName.from(disposition, URLUtil.guessFileName(url, null, mime));
         String type = mime == null || mime.isEmpty() ? "application/octet-stream" : mime;
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
@@ -1396,14 +1396,25 @@ public class MainActivity extends Activity {
         try {
             startActivityForResult(intent, REQ_SAVE);
         } catch (ActivityNotFoundException e) {
+            clearSave();
             Toast.makeText(this, R.string.save_failed, Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void clearSave() {
+        saveUrl = saveCookie = saveAgent = null;
     }
 
     private void save(final Uri destination) {
         final String url = saveUrl;
         final String cookie = saveCookie;
         final String agent = saveAgent;
+        clearSave();
+        if (url == null || serverUrl.isEmpty() || !url.startsWith(serverUrl + "/")
+                || !"content".equals(destination.getScheme())) {
+            Toast.makeText(this, R.string.save_failed, Toast.LENGTH_LONG).show();
+            return;
+        }
         new Thread(() -> {
             boolean ok = false;
             HttpURLConnection connection = null;
@@ -1411,14 +1422,22 @@ public class MainActivity extends Activity {
                 connection = (HttpURLConnection) new URL(url).openConnection();
                 connection.setConnectTimeout(15000);
                 connection.setReadTimeout(60000);
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestProperty("Accept-Encoding", "identity");
                 if (cookie != null) connection.setRequestProperty("Cookie", cookie);
                 if (agent != null) connection.setRequestProperty("User-Agent", agent);
-                if (connection.getResponseCode() / 100 == 2) {
+                if (connection.getResponseCode() == HttpURLConnection.HTTP_OK) {
+                    int length = connection.getContentLength();
+                    long copied = 0;
                     try (InputStream in = connection.getInputStream(); OutputStream out = getContentResolver().openOutputStream(destination)) {
                         byte[] buffer = new byte[64 * 1024];
                         int n;
-                        while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
-                        ok = true;
+                        if (out == null) throw new java.io.IOException("No document stream");
+                        while ((n = in.read(buffer)) != -1) {
+                            out.write(buffer, 0, n);
+                            copied += n;
+                        }
+                        ok = length < 0 ? copied > 0 : copied == length;
                     }
                 }
             } catch (Exception e) {
@@ -1439,8 +1458,9 @@ public class MainActivity extends Activity {
                 filePathCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
                 filePathCallback = null;
             }
-        } else if (request == REQ_SAVE && result == RESULT_OK && data != null && data.getData() != null) {
-            save(data.getData());
+        } else if (request == REQ_SAVE) {
+            if (result == RESULT_OK && data != null && data.getData() != null) save(data.getData());
+            else clearSave();
         }
     }
 

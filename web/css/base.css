@@ -24,7 +24,7 @@
 
   /* light */
   --bg: #F5F6F8; --paper: #FAF9F6; --bg-2: #F1F0EB; --surface: #FFFFFF; --surface-2: #F1EFE9; --surface-3: #E9E6DE;
-  --text: #282722; --text-2: #4B4943; --muted: #716E67;
+  --text: #282722; --text-2: #4B4943; --muted: #716E67; --muted-raised: #716E67;
   --border: #E5E2D9; --border-strong: #D6D2C9;
   --accent: #E39A0B; --accent-hover: #CF8A00; --accent-ink: #1B1200; --accent-text: #98590A;
   --accent-soft: #FFF2D1; --accent-ring: rgba(227, 154, 11, .38); --accent-2: #F5B83D;
@@ -39,8 +39,8 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0E1013; --paper: #262624; --bg-2: #20201E; --surface: #32322F; --surface-2: #393835; --surface-3: #41403C;
-    --text: #F3F0E9; --text-2: #D1CEC5; --muted: #B1AEA4;
+    --bg: #0E1013; --paper: #141413; --bg-2: #0F0F0E; --surface: #1D1D1B; --surface-2: #242422; --surface-3: #2D2C29;
+    --text: #F3F0E9; --text-2: #D1CEC5; --muted: #908D83; --muted-raised: #908E83;
     --border: #41403C; --border-strong: #56544E;
     --accent: #F5B83D; --accent-hover: #FFC857; --accent-ink: #1A1203; --accent-text: #F5B83D;
     --accent-soft: rgba(245, 184, 61, .14); --accent-ring: rgba(245, 184, 61, .4); --accent-2: #FFD27A;
@@ -48,15 +48,15 @@
     --shadow-1: 0 1px 2px rgba(0, 0, 0, .4), 0 1px 3px rgba(0, 0, 0, .3);
     --shadow-2: 0 10px 30px rgba(0, 0, 0, .45), 0 2px 6px rgba(0, 0, 0, .3);
     --shadow-3: 0 28px 70px rgba(0, 0, 0, .6), 0 4px 16px rgba(0, 0, 0, .35);
-    --glass-bg: rgba(57, 56, 53, .55); --glass-bg-strong: rgba(49, 48, 45, .82);
+    --glass-bg: rgba(36, 36, 34, .55); --glass-bg-strong: rgba(29, 29, 27, .82);
     --glass-border: rgba(255, 255, 255, .13); --glass-edge: rgba(0, 0, 0, .45); --glass-hi: rgba(255, 255, 255, .18);
     --overlay: rgba(0, 0, 0, .6);
     --code-bg: #21211F; --code-text: #E4E7EB; --seg-on: var(--surface-3);
   }
 }
 :root[data-theme="dark"] {
-  --bg: #0E1013; --paper: #262624; --bg-2: #20201E; --surface: #32322F; --surface-2: #393835; --surface-3: #41403C;
-  --text: #F3F0E9; --text-2: #D1CEC5; --muted: #B1AEA4;
+  --bg: #0E1013; --paper: #141413; --bg-2: #0F0F0E; --surface: #1D1D1B; --surface-2: #242422; --surface-3: #2D2C29;
+  --text: #F3F0E9; --text-2: #D1CEC5; --muted: #908D83; --muted-raised: #908E83;
   --border: #41403C; --border-strong: #56544E;
   --accent: #F5B83D; --accent-hover: #FFC857; --accent-ink: #1A1203; --accent-text: #F5B83D;
   --accent-soft: rgba(245, 184, 61, .14); --accent-ring: rgba(245, 184, 61, .4); --accent-2: #FFD27A;
@@ -64,7 +64,7 @@
   --shadow-1: 0 1px 2px rgba(0, 0, 0, .4), 0 1px 3px rgba(0, 0, 0, .3);
   --shadow-2: 0 10px 30px rgba(0, 0, 0, .45), 0 2px 6px rgba(0, 0, 0, .3);
   --shadow-3: 0 28px 70px rgba(0, 0, 0, .6), 0 4px 16px rgba(0, 0, 0, .35);
-  --glass-bg: rgba(57, 56, 53, .55); --glass-bg-strong: rgba(49, 48, 45, .82);
+  --glass-bg: rgba(36, 36, 34, .55); --glass-bg-strong: rgba(29, 29, 27, .82);
   --glass-border: rgba(255, 255, 255, .13); --glass-edge: rgba(0, 0, 0, .45); --glass-hi: rgba(255, 255, 255, .18);
   --overlay: rgba(0, 0, 0, .6);
   --code-bg: #21211F; --code-text: #E4E7EB; --seg-on: var(--surface-3);
@@ -75,6 +75,13 @@
 
 /* Only the boot frame follows the native Android splash colour. */
 .auth, .shell, .modal, .menu, .mp-pop, .lv { --bg: var(--paper); }
+
+/* Slightly lift secondary text only on surface-2 (4.72:1 in dark mode). */
+:where(.at-tile,.ma-file,.ma-img,.bubble,.segmented,.chip,.bl-chip,.bl-order,.src-chip,.model-limit,
+  .pp-stage,.pp-veil,.pp-search-wrap,.set-tab,.dl.fold,.a-error.soft,.md th,.file-card,
+  .sb-row:hover,.sb-user:hover,.marker-card:hover,.menu-item:hover,.mp-row:hover,.pp-row:hover,.pp-chead:hover) {
+  --muted: var(--muted-raised);
+}
 
 /* ── reset ── */
 *, *::before, *::after { box-sizing: border-box; }

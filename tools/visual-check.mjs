@@ -22,7 +22,7 @@ async function main() {
     const code=Buffer.from(b64,'base64').toString().match(/\b\d{6}\b/)?.[0];
     assert.equal((await c.post('/api/auth/verify',{code})).status,200);
     const chat=(await c.post('/api/chats',{})).data.chat;
-    const turn=await ask(c,chat.id,'Create a small page with a click counter');
+    const turn=await ask(c,chat.id,'Create a small page with a click counter named click-counter.html');
     assert.equal(turn.message.status,'done');
     assert.ok(turn.message.checks.some(x=>x.kind==='syntax' && x.ok));
     const context=await browser.newContext({viewport:{width:1360,height:840},reducedMotion:'reduce',serviceWorkers:'block'});
@@ -35,31 +35,16 @@ async function main() {
     page.on('pageerror',e=>errors.push(e.message));
     const target=fs.mkdtempSync(path.resolve('visual-check-'));
     await page.goto(srv.base+'/');
-    await page.waitForFunction(()=>document.querySelector('.intro-film video')?.currentTime>0.15);
-    const intro=page.locator('.intro-film video');
-    assert.ok(await intro.evaluate(v=>v.autoplay && v.loop && v.muted && v.playsInline &&
-      !v.controls && !v.paused && v.tabIndex===-1 && getComputedStyle(v).pointerEvents==='none'));
-    await page.screenshot({path:path.join(target,'intro.png')});
-    assert.equal(await page.locator('.intro-lineup li').count(),3);
-    assert.equal(await page.locator('.intro-actions button').count(),2);
-    // Theme rules for plain buttons must never repaint either welcome action.
-    const labels = await page.locator('.intro-actions button').allInnerTexts();
-    assert.deepEqual(labels,['Попробовать модели 1.7','Позже']);
-    const root=page.locator('html');
-    const saved=await root.evaluate(el=>['theme','perf','glass'].map(k=>el.dataset[k]??null));
-    for (const theme of ['light','dark']) for (const perf of ['high','low']) for (const glass of ['on','off']) {
-      await root.evaluate((el,options)=>Object.assign(el.dataset,options),{theme,perf,glass});
-      await page.waitForFunction(()=>{
-        const [next,later]=[...document.querySelectorAll('.intro-actions button')].map(b=>getComputedStyle(b));
-        return next.color==='rgb(24, 24, 24)' && ['rgb(241, 241, 241)','rgb(255, 255, 255)'].includes(next.backgroundColor)
-          && later.color==='rgb(255, 255, 255)' && ['rgb(59, 59, 59)','rgb(72, 72, 72)'].includes(later.backgroundColor);
-      },null,{timeout:2000});
+    await page.locator('.mp-chip').first().waitFor();
+    assert.equal(await page.locator('.tabbar, .generation').count(),0);
+    for (const width of [320,390,430]) {
+      await page.setViewportSize({width,height:800});
+      await page.waitForFunction(()=>document.querySelector('.cmp-card')?.classList.contains('compact'));
+      assert.ok(await page.locator('.cmp-input').evaluate(x=>x.offsetHeight<=32 && x.clientWidth>55));
+      assert.ok(await page.locator('.cmp-card').evaluate(x=>x.scrollWidth<=x.clientWidth+1));
     }
-    await root.evaluate((el,attrs)=>['theme','perf','glass'].forEach((key,i)=>{
-      if (attrs[i]===null) delete el.dataset[key]; else el.dataset[key]=attrs[i];
-    }),saved);
-    await page.locator('.intro-next').click();
-    await page.locator('.generation').waitFor({state:'detached'});
+    await page.setViewportSize({width:1360,height:840});
+    await page.locator('.mp-chip').first().click();
     await page.locator('.mp-row.active').waitFor();
     const checkDiamonds = async () => {
       const rows = await page.locator('.mp-row .mp-top').evaluateAll(nodes => nodes.map(n => [
@@ -97,13 +82,21 @@ async function main() {
     await page.keyboard.press('Escape');
     await page.goto(srv.base+'/c/'+chat.id);
     await page.locator('.msg.assistant').first().waitFor();
-    if (!await page.locator('iframe.pp-frame').first().isVisible()) await page.locator('.proj-btn').first().click();
+    assert.equal(await page.locator('.file-card').count(),3);
+    await page.locator('.file-card').filter({hasText:'click-counter.html'}).waitFor();
+    await page.locator('.rev-preview').click();
     const frame=page.frameLocator('iframe.pp-frame').first();
     await frame.locator('#btn').waitFor();
     await page.screenshot({path:path.join(target,'01-project.png')});
     await frame.locator('#btn').click();
     assert.match(await frame.locator('#count').innerText(),/1$/);
     await page.screenshot({path:path.join(target,'02-interaction.png')});
+    await page.locator('.rev-undo').click();
+    await page.locator('.modal-foot .primary').click();
+    await page.locator('.revision-card').waitFor({state:'hidden'});
+    const restored=(await c.get('/api/chats/'+chat.id+'/project')).data;
+    assert.deepEqual(restored.files,[]);
+    assert.equal(restored.version,2);
     assert.deepEqual(errors,[]);
     console.log(target);
   } finally { await browser.close(); await srv?.stop(); }

@@ -157,11 +157,11 @@ export function parseReply(raw, { streaming = false, allowFences = false, result
     if (op.type === 'file') {
       if (!op.path) line = marker('failed', '?', 'invalid path');
       else if (!op.complete) line = marker(streaming ? 'writing' : 'failed', op.path, streaming ? String(countLines(op.content)) : 'cut off');
-      else line = res ? marker(res.status, op.path, res.info || '') : marker('write', op.path, String(countLines(op.content)));
+      else line = res ? marker(res.status, res.path || op.path, res.info || '') : marker('write', op.path, String(countLines(op.content)));
     } else if (op.type === 'edit') {
       if (!op.path) line = marker('failed', '?', 'invalid path');
       else if (!op.complete) line = marker(streaming ? 'writing' : 'failed', op.path, streaming ? 'edit' : 'cut off');
-      else line = res ? marker(res.status, op.path, res.info || '') : marker('edit', op.path, String(op.blocks.length));
+      else line = res ? marker(res.status, res.path || op.path, res.info || '') : marker('edit', op.path, String(op.blocks.length));
     } else if (op.type === 'delete') {
       line = res ? marker(res.status, op.path || '?', res.info || '') : marker('delete', op.path || '?', '');
     } else {

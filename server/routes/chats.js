@@ -8,6 +8,7 @@ import { getProject, deleteProject, projectExists } from '../lib/project.js';
 import { cfg, brand } from '../config.js';
 import { json, send, readJson, notFound, bad, HttpError, rateLimitOrThrow, requestOrigin } from '../lib/http.js';
 import { markersToPlain } from '../lib/context.js';
+import { disposition } from '../lib/names.js';
 
 const need = (c) => {
   const meta = chats.getMeta(c.user.id, c.params.id);
@@ -139,6 +140,13 @@ export function register(R) {
     const path = c.query.get('path') || '';
     const text = p.text(path);
     if (text == null) throw notFound('File not found');
+    if (c.query.get('download')==='1') {
+      return send(res,200,Buffer.from(text),{
+        'Content-Type':'application/octet-stream',
+        'Content-Disposition':disposition(path.split('/').pop()),
+        'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; sandbox"
+      });
+    }
     json(res, 200, { path, content: text });
   }, { auth: 'none' });
 

@@ -79,8 +79,10 @@ function plan(body, provider) {
   }
   const heading = /<h1>(Hello[^<]*)<\/h1>/.exec(sys)?.[1] || 'Hello, Cairn';      // the heading as it currently is in the project snapshot
 
-  const inProject = /<project version=/.test(sys);
   const protocol = /# Delivering software as project files/.test(sys);
+  const inProject = /<project version=/.test(sys);
+  if (protocol && userText.includes('[[two-pages]]')) return { ...out, delay:1,
+    text:'<cairn_file path="index.html">\n<h1>Hello, Cairn</h1>\n<a href="about.html">About</a>\n</cairn_file>\n<cairn_file path="about.html">\n<p>About</p>\n</cairn_file>' };
 
   if (protocol && sys.includes('[[syntax-repair]]')) {
     const fixed=lastText.includes('could not be applied');
@@ -97,7 +99,7 @@ function plan(body, provider) {
   if (protocol && /\[\[bad-edit\]\]/.test(userText) && inProject) {
     return { ...out, text: 'Changing the heading.\n\n<cairn_edit path="index.html">\n<<<<<<< SEARCH\n<h1>This line does not exist</h1>\n=======\n<h1>Never applied</h1>\n>>>>>>> REPLACE\n</cairn_edit>\n\nDone.' };
   }
-  if (protocol && inProject && /(change|fix|edit|add|update|rename|измени|добавь|исправь|поменяй|обнови)/i.test(userText)) {
+  if (protocol && inProject && /(change|fix|edit|add|update|rename|измени|добавь|исправь|поменяй|обнови|поправь|убери|увеличь|переделай|замени|не работает)/i.test(userText)) {
     return {
       ...out,
       text: `${ru ? 'Меняю заголовок.' : 'Updating the heading.'}\n\n<cairn_edit path="index.html">\n<<<<<<< SEARCH\n<h1>${heading}</h1>\n=======\n<h1>Hello, edited</h1>\n>>>>>>> REPLACE\n</cairn_edit>\n\n${ru ? 'Готово: заголовок обновлён, остальное не менялось.' : 'Done: only the heading changed, nothing else was touched.'}`

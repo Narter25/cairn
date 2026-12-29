@@ -386,23 +386,13 @@ describe('the bottom navigation and the Artifacts screen', () => {
     assert.deepEqual(missing, []);
   });
 
-  it('mounts the bar under the content as a flex child — never fixed — and only for the signed-in shell', () => {
+  it('keeps home, chats, artifacts and settings available from the sidebar alone', () => {
     const shell = fs.readFileSync(path.join(WEB, 'js/views/shell.js'), 'utf8');
-    assert.match(shell, /h\('div', \{ class: 'shell-main' \}, topbar, content, tabbar\.el\)/);
-    assert.match(shell, /createTabbar\(\{ openChats: \(\) => setSb\(true, \{ persist: false \}\), openSettings: \(\) => openSettings\(\) \}\)/);
-    assert.match(shell, /tabbar\.destroy\(\)/);
-    const tabbar = fs.readFileSync(path.join(WEB, 'js/views/tabbar.js'), 'utf8');
-    assert.match(tabbar, /h\('nav', \{ class: 'tabbar' \}/);
-    assert.match(tabbar, /el\.setAttribute\('aria-label', t\('nav\.label'\)\)/);
-    assert.match(tabbar, /setAttribute\('aria-current', 'page'\)/);
+    assert.match(shell, /h\('div', \{ class: 'shell-main' \}, topbar, content\)/);
+    assert.doesNotMatch(shell, /createTabbar|tabbar\.el/);
+    for(const text of ["go('/artifacts')","go('/')","openSettings()","class: 'sb-search'"]) assert.ok(shell.includes(text),text);
     const css = fs.readFileSync(path.join(WEB, 'css/nav.css'), 'utf8');
-    for (const rule of cssRules(css, '.tabbar')) assert.doesNotMatch(rule.body, /position:\s*(fixed|sticky)/, `${rule.selector} stays in the flow`);
-    const phone = /@media \(max-width: 760px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] || '';
-    assert.match(phone, /\.tabbar \{[^}]*height: calc\(56px \+ var\(--safe-b\)\)/);
-    assert.match(phone, /\.tabbar \{[^}]*padding: 0 var\(--safe-r\) var\(--safe-b\) var\(--safe-l\)/);
-    assert.match(phone, /\.shell-content \{ --safe-b: 0px; \}/, 'what is above the bar does not clear the system bar a second time');
-    assert.match(phone, /html\.kb-open \.tabbar/, 'hidden while the keyboard is up');
-    assert.match(css, /^\.tabbar \{ display: none; \}/m, 'hidden on anything wider than a phone');
+    assert.doesNotMatch(css,/\.tabbar|\.shell-content\s*\{\s*--safe-b: 0/);
   });
 
   it('links nav.css last and has no inline script or external request for it', () => {
@@ -430,7 +420,7 @@ describe('side insets and system bars', () => {
     assert.match(app, /\.shell\[data-sb="open"\] \.shell-content \{ padding-left: 0; \}/, 'a docked sidebar already clears the left edge');
     assert.match(app, /\.topbar \{[^}]*calc\(10px \+ var\(--safe-r\)\)[^}]*calc\(10px \+ var\(--safe-l\)\)/);
     assert.match(app, /\.sidebar \{[^}]*calc\(10px \+ var\(--safe-l\)\)/);
-    assert.match(fs.readFileSync(path.join(WEB, 'css/nav.css'), 'utf8'), /padding: 0 var\(--safe-r\) var\(--safe-b\) var\(--safe-l\)/, 'and so does the bottom bar');
+    assert.match(fs.readFileSync(path.join(WEB, 'css/chat.css'), 'utf8'), /\.chat-foot \{[^}]*padding-bottom:[^}]*var\(--safe-b\)/, 'the composer clears the navigation area');
   });
 
   it('reads the side heights on every API level and passes all four to the page', () => {
@@ -694,22 +684,15 @@ describe('animations', () => {
     assert.match(nav, /:root\[data-perf="low"\] \.shell-content\[data-enter\] \{ --enter-x: 0px; \}/, 'a slow device: a fade only');
   });
 
-  it('animates the bar with transform, opacity and tokens: a travelling indicator, a spring, outline to fill, a softer label change', () => {
-    assert.match(nav, /\.tab-ind \{[^}]*transform: translateX\(calc\(var\(--i, 0\) \* 100%\)\); transition: transform var\(--dur-3\) var\(--ease\);/);
-    assert.deepEqual(keyframeProps(keyframes(nav, 'tab-pop')), ['transform']);
-    assert.match(keyframes(nav, 'tab-pop'), /0% \{ transform: scale\(1\); \}\s*45% \{ transform: scale\(1\.12\); \}\s*100% \{ transform: scale\(1\); \}/, 'one, a little more, one');
-    assert.match(nav, /\.tab-ico\.pop \{ animation: tab-pop var\(--dur-3\) var\(--spring\); \}/);
-    assert.match(nav, /\.tab:active \{ transform: scale\(\.96\); \}/);
-    assert.match(nav, /\.tab-ico \.icon > :first-child \{ fill: transparent; transition: fill var\(--dur-2\) var\(--ease\); \}/, 'outline …');
-    assert.match(nav, /\.tab\[aria-current="page"\] \.tab-ico \.icon > :first-child \{ fill: var\(--accent\); \}/, '… to a fill in the accent colour');
-    assert.match(nav, /\.tab-lbl \{[^}]*transition: font-weight var\(--dur-2\) var\(--ease\);/);
-    assert.match(nav, /\.tab\[aria-current="page"\] \.tab-lbl \{ font-weight: 650; \}/);
-    assert.match(nav, /:root\[data-perf="low"\] \.tab-ico\.pop \{ animation: none; \}/, 'no spring on a slow device');
-    const tabbar = read('js/views/tabbar.js');
-    assert.match(tabbar, /ico\.addEventListener\('animationend', \(\) => ico\.classList\.remove\('pop'\), \{ once: true \}\)/, 'the spring class is taken off again');
+  it('shows a single row for an empty composer and the full composer when drafting', () => {
+    const css=read('css/chat.css'), js=read('js/views/composer.js');
+    assert.match(css,/\.compact \.cmp-input \{[^}]*max-height: 32px;/);
+    assert.doesNotMatch(css,/\.home \.cmp-input \{ min-height: 54px/);
+    assert.match(js,/classList.toggle\('compact', !ta.value && !att.items\(\).length\)/);
+    assert.match(css, /padding-bottom: calc\(12px \+ var\(--safe-b\)\)/);
   });
 
-  it('presses controls in: .btn, .icon-btn, the sidebar rows, the artifact cards and the tabs all scale on :active', () => {
+  it('presses controls in: .btn, .icon-btn, the sidebar rows, the artifact cards all scale on :active', () => {
     assert.match(base, /\.btn:active \{ transform: scale\(\.965\); \}/);
     assert.match(base, /\.icon-btn:active \{ transform: scale\(\.9\); \}/);
     const app = read('css/app.css');
@@ -1553,7 +1536,7 @@ describe('Generation 1.7 welcome', () => {
         boot(nav,doc,storage,()=>opens++)(version,()=>eligible);
       };
       const flush=()=>pending.splice(0).forEach(f=>f());
-      start('1.2.0');start('1.3.0',false);flush();
+      start('1.2.0');start('1.4.0');start('1.3.0',false);flush();
       assert.equal(opens,0);
       doc.hidden=true; start();flush();
       assert.equal(opens,0);
@@ -1561,5 +1544,60 @@ describe('Generation 1.7 welcome', () => {
       assert.equal(opens,1);
       start();flush();assert.equal(opens,1);
     }
+  });
+});
+
+describe('1.4 mobile and desktop presentation',()=>{
+  it('uses the same dark palette in both modes and meets 4.7:1 on the three surfaces',()=>{
+    const css=fs.readFileSync(path.join(WEB,'css/base.css'),'utf8');
+    const luminance=hex=>hex.slice(1).match(/../g).reduce((sum,p,i)=>{
+      const x=parseInt(p,16)/255;
+      return sum+[.2126,.7152,.0722][i]*(x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
+    },0);
+    for (const bg of ['#141413','#1D1D1B','#242422']) {
+      const color=bg==='#242422'?'#908E83':'#908D83';
+      assert.ok((luminance(color)+.05)/(luminance(bg)+.05)>=4.7);
+    }
+    for (const declaration of ['--paper: #141413','--surface: #1D1D1B','--surface-2: #242422',
+      '--surface-3: #2D2C29','--bg-2: #0F0F0E','--muted: #908D83','--muted-raised: #908E83'])
+      assert.equal(css.split(declaration).length-1,2);
+    assert.match(css,/\.file-card,[^{]*\{\s*--muted: var\(--muted-raised\)/);
+  });
+  it('distinguishes document and project formats and uses server downloads in the chat',async()=>{
+    const types=underBrowserStub(`
+      const {fileStyle}=await load('js/file-card.js');
+      return ['HTML','docx','pdf','xlsx','pptx','zip','js'].map(ext=>fileStyle('тест.'+ext).type);
+    `);
+    assert.deepEqual(types,['web','page','pdf','table','slide','archive','code']);
+    const chat=fs.readFileSync(path.join(WEB,'js/views/chat.js'),'utf8');
+    assert.match(chat,/delivery:'link'/);
+    assert.match(chat,/saveAs\(documentFile\.url/);
+    assert.doesNotMatch(chat,/createObjectURL/);
+    assert.match(javaSource('MainActivity.java'),/DownloadName\.from/);
+  });
+  it('parses filenames without Android 15, with UTF-8 priority and a safe fallback',{skip:!HAS_JDK},()=>{
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cairn-save-'));
+    try {
+      fs.writeFileSync(path.join(dir,'Harness.java'),String.raw`package com.fieldstone.cairn;
+class Harness {
+  static void check(String header,String expected) {
+    String got=DownloadName.from(header,"file.html");
+    if (!expected.equals(got)) throw new AssertionError(got);
+  }
+  public static void main(String[] args) {
+    check("attachment; filename=\"fallback.zip\"; filename*=UTF-8''%D0%A2%D0%B5%D1%81%D1%82%20%2B+A.zip","Тест ++A.zip");
+    check("attachment; FILENAME*=utf-8'ru'%2F..%2Freports%2F2026.pdf; filename=demo.pdf","2026.pdf");
+    check("attachment; filename*=UTF-8''bad%WW; filename=\"report; a.docx\"","report; a.docx");
+    check("attachment; filename=\"expense-tracker.html\"","expense-tracker.html");
+    check("attachment; filename*=UTF-8''%FF; filename=budget.xlsx","budget.xlsx");
+    check(null,"file.html");
+  }
+}`);
+      for(const [cmd,args] of [['javac',['-encoding','UTF-8','-d',dir,path.join(ANDROID,JAVA,'DownloadName.java'),'Harness.java']],
+        ['java',['-cp',dir,'com.fieldstone.cairn.Harness']]]) {
+        const r=spawnSync(cmd,args,{cwd:dir,env:JVM_ENV,encoding:'utf8'});
+        assert.equal(r.status,0,r.stderr);
+      }
+    } finally { fs.rmSync(dir,{recursive:true,force:true}); }
   });
 });

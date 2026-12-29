@@ -16,7 +16,7 @@ import { mailConfigured } from '../lib/mail.js';
 import { ensureRoom } from '../lib/disk.js';
 import { json, send, readJson, readBody, clientIp, rateLimitOrThrow, bad, notFound, mimeFor } from '../lib/http.js';
 
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.4.0';
 
 /** `access.locked` is true for a model that needs a paid plan this account does not have; `access.plan` names the cheapest plan that opens it. */
 export const publicModels = (user = null, profiles = limits.models) => profiles.map(m => {

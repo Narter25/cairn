@@ -1,3 +1,5 @@
+import {stageDownload,getDownload} from '../lib/downloads.js';
+import {topicName,disposition} from '../lib/names.js';
 import {formats,makeDocument} from '../lib/documents.js';
 import {runIsolated,sandboxLanguages} from '../lib/checks.js';
 import {callMcp} from '../lib/mcp.js';
@@ -77,7 +79,9 @@ export function register(R) {
   R.get('/api/capabilities',(req,res,c)=>json(res,200,{formats,sandboxLanguages,semanticAvailable,ocr:files.tools.ocr}));
   R.post('/api/documents',async(req,res,c)=>{
     rateLimitOrThrow('documents:'+c.user.id,12,60000);
-    const {format,body,fileId}=await readJson(req,700000);
+    const {format,body,fileId,chatId,delivery,title}=await readJson(req,700000);
+    const chat=chatId ? chats.getMeta(c.user.id,chatId) : null;
+    if (chatId && (!chat || chat.deleting)) throw notFound('Chat not found');
     let src;
     if (fileId) {
       const m=await files.getMeta(c.user.id,fileId);
@@ -85,7 +89,18 @@ export function register(R) {
       src=await files.readBuffer(c.user.id,m.id);
     }
     const result=await makeDocument(format,body,src);
-    send(res,200,result.data,{'Content-Type':result.mime,'Content-Disposition':`attachment; filename="Cairn.${format}"`,'Cache-Control':'no-store'});
+    const name=topicName(chat?.title || title || body.split('\n')[0].slice(0,100))+'.'+format;
+    if (delivery==='link') {
+      const file=stageDownload(c.session.hash,name,result);
+      return json(res,201,file,{'Cache-Control':'no-store'});
+    }
+    send(res,200,result.data,{'Content-Type':result.mime,'Content-Disposition':disposition(name),'Cache-Control':'no-store'});
+  });
+  R.get('/api/documents/:ticket',(req,res,c)=>{
+    const file=getDownload(c.session.hash,c.params.ticket);
+    if (!file) throw notFound('Download expired or unavailable');
+    send(res,200,file.data,{'Content-Type':file.mime,'Content-Disposition':disposition(file.name),
+      'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
   });
   R.post('/api/tools/:name',async(req,res,c)=>{
     if (c.user.role!=='owner') throw forbidden('Owner only');
@@ -146,6 +161,8 @@ export function register(R) {
     const path = normPath(c.query.get('path') || '');
     if (!path) throw bad('bad_path', 'Invalid path');
     const branch=chats.chatDoc(c.user.id,c.params.id).data.branch || 'main';
+    if (c.query.has('branch') && c.query.get('branch')!==branch)
+      throw new HttpError(409,'project_changed','The active branch changed');
     const v = c.query.has('v') ? Number(c.query.get('v')) : p.version;
     const snap = v === p.version ? p.files : await p.snapshot(v);
     const f = snap?.[path];
@@ -155,7 +172,7 @@ export function register(R) {
       const dl = c.query.get('download') === '1';
       return send(res, 200, buf, {
         'Content-Type': dl ? 'application/octet-stream' : mimeFor(path), 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; sandbox",
-        'Content-Disposition': `${dl ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(path.split('/').pop())}`
+        'Content-Disposition': disposition(path.split('/').pop(), !dl)
       });
     }
     json(res, 200, { ...fileInfo(path, f), content: f.b ? null : f.c, version:v,branch });
@@ -193,10 +210,26 @@ export function register(R) {
   });
 
   R.post('/api/chats/:id/project/restore', async (req, res, c) => {
-    const v = Number((await readJson(req, 500)).version);
+    const input=await readJson(req,1000);
+    const v = Number(input.version);
     const { meta, p } = proj(c, true);
+    // An inline undo is allowed only for a contiguous batch by that reply,
+    // in the same branch, at the exact revision the user saw.
+    if (input.messageId !== undefined) {
+      const d=chats.chatDoc(c.user.id,meta.id).data;
+      const m=d.messages.find(x=>x.role==='assistant' && x.id===input.messageId);
+      const h=p.d.history.filter(row=>row.v>v);
+      if (input.branch!==(d.branch || 'main') || !m?.project?.changed || m.project.before!==v ||
+          m.project.after!==p.version || input.expected!==p.version || !h.length ||
+          h.length!==p.version-v || h.some(row=>row.msgId!==m.id))
+        throw new HttpError(409,'project_changed','The project changed. Open History to compare versions.');
+    }
     if (!Number.isInteger(v) || v < 0) throw bad('bad_version', 'Invalid version');
-    try { await p.restore(v); } catch (e) { throw notFound(e.message); }
+    try { await p.restore(v); } catch (e) {
+      if (e.message==='Version not found') throw notFound(e.message);
+      if (e.message.startsWith('Project changed')) throw new HttpError(409,'project_changed',e.message);
+      throw e;
+    }
     syncMeta(c, meta, p);
     json(res, 200, { ...p.summary(), entry: pickEntry(p) });
   });
@@ -227,8 +260,8 @@ export function register(R) {
   R.get('/api/chats/:id/project.zip', (req, res, c) => {
     const { meta, p } = proj(c);
     if (p.empty) throw notFound('The project is empty');
-    const name = encodeURIComponent((meta.title || 'project').replace(/[^\p{L}\p{N}._ -]+/gu, '').trim().slice(0, 50).replace(/\s+/g, '-') || 'project');
-    send(res, 200, p.zipBuffer(), { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename*=UTF-8''${name}.zip`, 'Cache-Control': 'no-store' });
+    const name = topicName(meta.title,'project') + '.zip';
+    send(res, 200, p.zipBuffer(), { 'Content-Type': 'application/zip', 'Content-Disposition': disposition(name), 'Cache-Control': 'no-store' });
   });
 
   R.post('/api/chats/:id/project/import', async (req, res, c) => {

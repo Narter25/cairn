@@ -99,7 +99,30 @@
 .cmp-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; padding: 14px 14px 11px; border-radius: 22px; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: 0 3px 12px -8px var(--muted); transition: border-color var(--dur-2), box-shadow var(--dur-2); }
 .cmp-card:focus-within { border-color: color-mix(in srgb, var(--text) 20%, var(--border-strong)); box-shadow: 0 5px 24px -14px var(--muted); }
 .cmp-card .cmp-input { padding-inline: 5px; outline: 0; }
-.home .cmp-input { min-height: 54px; }
+/* Only the empty composer fits in a row. Filled drafts, recordings and
+   pending uploads retain the full width and the existing action layout. */
+.cmp-card.compact:not(.recording) {
+  grid-template-columns: auto minmax(0,1fr) auto auto;
+  align-items: center; gap: 5px; padding: 7px; border-radius: 28px;
+}
+.compact:not(.recording) .cmp-bar { display: contents; }
+.compact .cmp-input {
+  min-width: 0; grid-column: 2; grid-row: 1;
+  max-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.compact .cmp-bar > .cmp-btn { grid-column: 1; grid-row: 1; }
+.mp-chip .mp-compact { display: none; }
+@media (max-width: 580px) {
+  .compact .mp-chip { gap: 2px; padding: 0 6px; }
+  .compact .mp-caption { display: none; }
+  .compact .mp-chip .mp-compact { display: block; }
+  .compact .mp-chip.blocked { color: var(--warn); }
+}
+@media (max-width: 385px) {
+  .compact .mp-chip > .icon:last-child { display: none; }
+  .compact .mp-chip { padding: 0 9px; }
+  .cmp-card.compact:not(.recording) { gap: 2px; padding: 5px; }
+}
 .cmp-input { width: 100%; min-height: 28px; max-height: 40vh; padding: 4px 0; border: 0; outline: 0; resize: none; background: transparent; color: var(--text); font-size: 16px; line-height: 1.5; }
 .cmp-input::placeholder { color: var(--muted); }
 .cmp-bar { --tool-size: 40px; display: flex; align-items: center; gap: 5px; }
@@ -149,7 +172,7 @@
 .mp-chip[aria-expanded="true"] > .icon:last-child { transform: rotate(180deg); }
 .mp-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mp-chip:hover { background: var(--surface-2); }
-@media (max-width: 500px) { .mp-effort { display: none; } .cmp-card { gap: 8px; padding: 10px; } .chat-foot { padding-bottom: 12px; } }
+@media (max-width: 500px) { .mp-effort { display: none; } .cmp-card { gap: 8px; padding: 10px; } .chat-foot { padding-bottom: calc(12px + var(--safe-b)); } }
 .mp-chip:active { transform: scale(.97); }
 .mp-chip.blocked { color: var(--danger); }
 .mp-effort { font-weight: 500; color: var(--muted); }

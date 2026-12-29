@@ -497,7 +497,7 @@ function aboutTab(cx) {
   return [
     h('div', { class: 'about-hero' }, logo({ size: 76, animated: true }), h('h2', null, app.assistant || 'Cairn'), h('p', null, t('set.about_by', { company: app.company || 'Fieldstone Labs' })),
       loc(app.tagline) ? h('p', { class: 'about-tag' }, loc(app.tagline)) : null, h('span', { class: 'badge' }, t('set.version', { v: app.version || '' }))),
-    app.version === '1.3.0' && button(getLang() === 'ru' ? 'Посмотреть анонс поколения 1.7' : 'Watch the Generation 1.7 preview',
+    button(getLang() === 'ru' ? 'Посмотреть анонс поколения 1.7' : 'Watch the Generation 1.7 preview',
       { icon: 'play', cls: 'intro-replay', onclick: () => { cx.close(); emit('generation:open'); } }),
     models.length ? section(t('set.models'), card(...models)) : null,
     section(t('set.shortcuts'), card(

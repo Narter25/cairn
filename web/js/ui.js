@@ -460,7 +460,12 @@ export const throttle = (fn, ms = 100) => { let last = 0; let id; return (...a) 
 export const rafThrottle = (fn) => { let id = 0; let args; const r = (...a) => { args = a; if (!id) id = requestAnimationFrame(() => { id = 0; fn(...args); }); }; r.cancel = () => { cancelAnimationFrame(id); id = 0; }; return r; };
 /** Grow a <textarea> with its content up to maxPx. */
 export function autosize(ta, maxPx = 220) {
-  const fit = () => { ta.style.height = 'auto'; const hgt = Math.min(ta.scrollHeight, maxPx); ta.style.height = `${hgt}px`; ta.style.overflowY = ta.scrollHeight > maxPx ? 'auto' : 'hidden'; };
+  const fit = () => {
+    ta.style.height = 'auto';
+    const height = ta.scrollHeight;
+    if (height) ta.style.height = Math.min(height,maxPx) + 'px';
+    ta.style.overflowY = height > maxPx ? 'auto' : 'hidden';
+  };
   ta.addEventListener('input', fit);
   requestAnimationFrame(fit);
   ta.fit = fit;

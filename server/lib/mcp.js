@@ -49,7 +49,7 @@ export async function callMcp(name,{tool,args={}}={}) {
           } catch { end(null); }
         }
       });
-      send('initialize',{protocolVersion,capabilities:{},clientInfo:{name:'Cairn',version:'1.3.0'}},id);
+      send('initialize',{protocolVersion,capabilities:{},clientInfo:{name:'Cairn',version:'1.4.0'}},id);
     });
   } finally { active--; }
 }

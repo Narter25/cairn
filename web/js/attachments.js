@@ -7,6 +7,7 @@
 import { h, icon, iconButton, fileIcon, toast, saveAs } from './ui.js';
 import { t, register, onLang, fmtBytes, errorText } from './i18n.js';
 import { api, upload, urls } from './api.js';
+import { fileCard, fileBadge } from './file-card.js';
 import { S } from './state.js';
 import { highlight, normLang, canHighlight } from './highlight.js';
 import { langOf } from './shared/protocol.js';
@@ -224,7 +225,7 @@ export function createAttachments({ onChange } = {}) {
       ? [h('img', { class: 'at-img', src: e.thumb, alt: '', draggable: 'false', onerror: () => { if (e.ownThumb) URL.revokeObjectURL(e.thumb); e.thumb = null; e.ownThumb = false; paint(e); } }),
         e.kind === 'video' && h('span', { class: 'at-badge' }, icon('play', { size: 11 }), e.dur ? mmss(e.dur) : ''),
         h('span', { class: 'at-veil' }, e.status === 'error' ? retry : e.status === 'busy' ? h('span', { class: 'spinner' }) : null)]
-      : [h('span', { class: 'at-ico' }, e.status === 'busy' ? h('span', { class: 'spinner' }) : icon(e.status === 'error' ? 'alert' : fileIcon(e.kind === 'file' ? e.mime : e.kind, e.name), { size: 20 })),
+      : [h('span', { class: 'at-ico' }, e.status === 'busy' ? h('span', { class: 'spinner' }) : e.status === 'error' ? icon('alert', { size: 20 }) : fileBadge(e.name,e.kind)),
         h('span', { class: 'at-txt' }, h('b', { title: e.name }, e.name), h('small', { class: 'at-sub' })),
         e.status === 'error' && retry];
     e.tile.className = `at-tile ${media ? 'media' : 'doc'}`;
@@ -434,10 +435,10 @@ export function attachmentChips(metas = [], { chatId } = {}) {
       wrap.append(h('button', { type: 'button', class: `ma-img${single ? ' single' : ''}`, title: m.name, 'aria-label': m.name, onclick: () => openFilePreview(m, { chatId, siblings: images, index: images.indexOf(m) }) },
         h('img', { src: fileUrl(m), alt: m.name, loading: 'lazy', draggable: 'false', onerror: (ev) => ev.target.replaceWith(icon('image', { size: 22 })) })));
     } else {
-      const sub = [kindLabel(m), fmtBytes(m.size), m.pages > 1 ? t('attach.pages', { n: m.pages }) : ''].filter(Boolean).join(' · ');
-      wrap.append(h('button', { type: 'button', class: 'ma-file', title: m.name, onclick: () => openFilePreview(m, { chatId }) },
-        h('span', { class: 'ma-ico' }, icon(fileIcon(m.kind === 'binary' ? m.mime : m.kind, m.name), { size: 20 })),
-        h('span', { class: 'ma-txt' }, h('b', null, m.name), h('small', null, sub))));
+      wrap.append(fileCard({name:m.name,kind:m.kind,size:m.size,
+        detail:m.pages>1 ? t('attach.pages',{n:m.pages}) : kindLabel(m),
+        onOpen:()=>openFilePreview(m,{chatId}),
+        download:m.id ? ()=>saveAs(urls.file(m.id,{download:1}),m.name) : null}));
     }
   }
   for (const parts of groups.values()) {

@@ -261,7 +261,7 @@ describe('accounts', () => {
   });
 });
 
-describe('Cairn 1.3.0 presentation', () => {
+describe('Cairn 1.4.0 presentation', () => {
   it('publishes the three previous generations independently of the current list, without internal names', async () => {
     const names = ['Opal', 'Quartz', 'Topaz', 'Sapphire'];
     const catalogue = (await c.get('/api/models')).data;
@@ -309,7 +309,7 @@ describe('Cairn 1.3.0 presentation', () => {
 
   it('keeps stable channel permissions and only lists the public profiles', async () => {
     const { features, models, app, user } = (await c.get('/api/me')).data;
-    assert.equal(app.version, '1.3.0');
+    assert.equal(app.version, '1.4.0');
     assert.deepEqual(models.map(m => m.label), ['Opal 1.7','Quartz 1.7','Topaz 1.7','Sapphire 1.7']);
     const { channels } = features;
     const { models: configured } = JSON.parse(fs.readFileSync('config/models.json', 'utf8'));
@@ -552,12 +552,94 @@ describe('files and attachments', () => {
   });
 });
 
+describe('1.4 projects and downloads', () => {
+  let client, second;
+  const credentials={username:'CairnFiles',password:PW};
+  before(async () => {
+    client=new Client(srv.base);
+    second=new Client(srv.base);
+    const email='docs@example.com';
+    assert.equal((await client.post('/api/auth/register',{...credentials,email,birth:'1990-05-17'})).status,201);
+    await confirmEmail(client,email);
+    assert.equal((await second.post('/api/auth/login',credentials)).status,200);
+  });
+  const create = async () => (await client.post('/api/chats',{title:'Расходы за месяц',model:'quartz-1.7'})).data.chat.id;
+  it('previews a named page, serves server filenames and preserves the snapshot on undo',async()=>{
+    const id=await create(), prefix='/api/chats/'+id;
+    const {message:m}=await ask(client,id,'Создай страницу для учёта расходов expense-tracker.html');
+    assert.match(m.text,/⟦cairn\|created\|expense-tracker\.html\|/);
+    assert.ok(m.project.changes.find(ch=>ch.path==='expense-tracker.html').size>0);
+    const p=(await client.get(prefix+'/project')).data;
+    assert.equal(p.entry,'expense-tracker.html');
+    const token=(await client.post(prefix+'/preview-token')).data;
+    assert.match(await (await new Client(srv.base).raw('GET',token.url)).text(),/Hello, Cairn/);
+    const share=(await client.post(prefix+'/share',{})).data;
+    const publicFile='/api/shared/'+share.token+'/file?path=expense-tracker.html&download=1';
+    const shared=await new Client(srv.base).raw('GET',publicFile);
+    assert.match(shared.headers.get('content-disposition'),/filename\*=UTF-8''expense-tracker\.html/);
+    assert.match(await shared.text(),/Hello, Cairn/);
+    assert.equal((await client.del(prefix+'/share')).status,200);
+    assert.equal((await second.raw('GET',publicFile)).status,404);
+    const zip=await client.raw('GET',prefix+'/project.zip');
+    assert.match(decodeURIComponent(zip.headers.get('content-disposition')),/filename\*=UTF-8''Расходы-за-месяц.zip/);
+    await zip.arrayBuffer();
+    const action={version:0,expected:1,branch:'main',messageId:m.id};
+    const restore=b=>client.post(prefix+'/project/restore',b);
+    assert.equal((await restore({...action,branch:'elsewhere'})).status,409);
+    assert.equal((await restore({...action,messageId:'other'})).status,409);
+    const undo=await restore(action);
+    assert.equal(undo.status,200);
+    assert.equal(undo.data.version,2);
+    assert.deepEqual(undo.data.files,[]);
+    assert.equal((await restore(action)).status,409);
+    const file=prefix+'/project/file?path=expense-tracker.html&v=1&download=1&branch=';
+    assert.equal((await client.raw('GET',file+'other')).status,409);
+    const f=await client.raw('GET',file+'main');
+    assert.match(f.headers.get('content-disposition'),/filename\*=UTF-8''expense-tracker\.html/);
+    assert.match(await f.text(),/Hello, Cairn/);
+  });
+  it('keeps index for multiple pages and refuses stale undo after a manual edit',async()=>{
+    const id=await create(), prefix='/api/chats/'+id+'/project';
+    await ask(client,id,'Создай сайт из двух страниц [[two-pages]]');
+    const project=(await client.get(prefix)).data;
+    assert.equal(project.entry,'index.html');
+    assert.equal(project.files.length,2);
+    const {message:m}=await ask(client,id,'Поправь заголовок, убери последний пункт со счётчиком');
+    assert.equal(m.project.changed,true);
+    assert.match((await client.get(prefix+'/file?path=index.html')).data.content,/Hello, edited/);
+    assert.equal((await client.put(prefix+'/file',{path:'index.html',content:'manual'})).status,200);
+    const {before:version,after:expected}=m.project;
+    const stale=await client.post(prefix+'/restore',{version,expected,branch:'main',messageId:m.id});
+    assert.equal(stale.status,409);
+    assert.equal((await client.get(prefix+'/file?path=index.html')).data.content,'manual');
+  });
+  for (const format of ['docx','xlsx','pptx','pdf']) it('generates and downloads '+format+' twice from just the originating session',async t=>{
+    if (!(await client.get('/api/capabilities')).data.formats.includes(format)) return t.skip(format+' library unavailable');
+    const chatId=await create();
+    const response=await client.post('/api/documents',{chatId,format,delivery:'link',body:'Раздел\tСумма\nПроезд\t120'});
+    assert.equal(response.status,201);
+    const {name,url,size}=response.data;
+    assert.equal(name,'Расходы-за-месяц.'+format);
+    assert.match(url,/^\/api\/documents\/[a-f0-9]{48}$/);
+    assert.equal((await new Client(srv.base).raw('GET',url)).status,401);
+    assert.equal((await second.raw('GET',url)).status,404);
+    const web=await client.raw('GET',url);
+    assert.equal(web.status,200);
+    assert.ok(web.headers.get('content-disposition').includes("filename*=UTF-8''"+encodeURIComponent(name)));
+    assert.match(web.headers.get('cache-control'),/no-store/);
+    const bytes=Buffer.from(await web.arrayBuffer());
+    assert.equal(bytes.length,size);
+    assert.equal(bytes.toString('ascii',0,2),format==='pdf'?'%P':'PK');
+    assert.deepEqual(Buffer.from(await (await client.raw('GET',url)).arrayBuffer()),bytes);
+  });
+});
+
 describe('projects', () => {
   let chat;
   let first;
   before(async () => { chat = (await c.post('/api/chats', {})).data.chat; });
   it('turns the reply into project files and a live preview', async () => {
-    const r = await ask(c, chat.id, 'Create a small page with a click counter', { model: 'quartz-1.7' });
+    const r = await ask(c, chat.id, 'Create a small page named index.html with a click counter', { model: 'quartz-1.7' });
     assert.equal(r.message.status, 'done');
     assert.match(r.message.text, /⟦cairn\|created\|index\.html\|/);
     assert.ok(!r.message.text.includes('<cairn_file'));

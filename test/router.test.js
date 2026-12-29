@@ -68,6 +68,23 @@ describe('classify429', () => {
 });
 
 describe('route()', () => {
+  it('prefers native reasoning for Topaz code work, keeps the full-size specialist and the compact fallback', async()=>{
+    const {modelsConfig}=await import('../server/config.js');
+    const topaz=modelsConfig.models.find(m=>m.id==='topaz-1.7');
+    for (const provider of ['google','nvidia'])
+      assert.ok(topaz.chain.some(e=>e.provider===provider && e.skills.includes('code') && e.reasoning==='native'));
+    const specialist=entry('google','specialist',{skills:['code']});
+    const native=entry('groq','reasoner',{reasoning:'native'});
+    const small=entry('groq','small-edit',{skills:['code'],reasoning:'native',maxOutput:1800});
+    const edit={...plan,intent:'code',projectMode:true,effort:'low',maxTokens:16000};
+    const run=(...entries)=>route({plan:edit,model:{...chain(...entries),family:'topaz',maxOutput:24000},build:build()});
+    assert.equal((await run(small,specialist,native)).route.model,'reasoner');
+    assert.equal((await run(small,specialist)).route.model,'specialist');
+    const last=await run(small);
+    assert.equal(last.route.model,'small-edit');
+    assert.equal(last.route.maxTokens,1800);
+    assert.equal(last.route.capped,true);
+  });
   it('prefers a larger engine for deep work and retains the compact fallback', async () => {
     const small = entry('groq', 'compact', { maxOutput: 2800 });
     const model = chain(small, entry('google', 'large'));
