@@ -36,7 +36,7 @@ before(async () => { srv = await startServer({ env: { LIMIT_OPAL_1_6: '3' } }); 
 after(async () => { await srv.stop(); });
 
 describe('basics and security', () => {
-  it('carries the existing 1.6 window into 1.7 without resetting usage if 1.6 has been retired', () => {
+  it('carries the existing 1.6 window into 1.8 without resetting usage if 1.6 has been retired', () => {
     const dir = fs.mkdtempSync(path.join(srv.dir, 'migration-'));
     const start = Date.now() - 1500;
     const db = openVault(dir, '', true), usage = path.join(dir, 'usage.json');
@@ -53,11 +53,11 @@ describe('basics and security', () => {
     const r = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], {
       env: { ...process.env, DATA_DIR: dir, LIMIT_TOPAZ_1_6: '4', LIMIT_TOPAZ_1_7: '5' }
     }));
-    assert.equal(r.id, 'topaz-1.7');
+    assert.equal(r.id, 'topaz-1.8');
     assert.equal(r.before.remaining, 3);
     assert.equal(r.before.resetsAt, start + r.before.windowMs);
     assert.equal(r.after.used, 3);
-    assert.deepEqual(JSON.parse(db.readSync(usage)).u.one, { 'topaz-1.7': { start, count: 3 } });
+    assert.deepEqual(JSON.parse(db.readSync(usage)).u.one, { 'topaz-1.8': { start, count: 3 } });
   });
 
   it('keeps exact generation IDs while sharing the existing 1.6 window', () => {
@@ -73,8 +73,8 @@ describe('basics and security', () => {
         assert.equal(resolveModelId(profile.id),profile.id);
         assert.equal(modelById(profile.id),profile);
       }
-      assert.equal(resolveModelId('topaz'),'topaz-1.7');
-      assert.equal(resolveModelId(null),'quartz-1.7');
+      assert.equal(resolveModelId('topaz'),'topaz-1.8');
+      assert.equal(resolveModelId(null),'quartz-1.8');
       assert.equal(status('one','topaz-1.7').remaining,3);
       assert.equal(status('one','topaz-1.6').remaining,3);
       reserve('one','topaz-1.6'); reserve('one','topaz-1.7');
@@ -83,7 +83,7 @@ describe('basics and security', () => {
       env:{...process.env, DATA_DIR:dir, LIMIT_TOPAZ_1_6:'4', LIMIT_TOPAZ_1_7:'5'}
     });
     const account = JSON.parse(db.readSync(usage)).u.one;
-    assert.deepEqual(account,{'topaz-1.7':{start,count:4}});
+    assert.deepEqual(account,{'topaz-1.8':{start,count:4}});
   });
 
   it('merges live windows once, preserves older counts, and refunds the correct family across restarts', () => {
@@ -99,7 +99,7 @@ describe('basics and security', () => {
     const run=body=>execFileSync(process.execPath,['--input-type=module','-e',`
       import assert from 'node:assert/strict';
       import {status,reserve,refund,flushLimits,resetUser} from './server/lib/limits.js';
-      const versions=['1.7','1.6','1.5','1'].map(v=>'sapphire-'+v);
+      const versions=['1.8','1.7','1.6','1.5','1'].map(v=>'sapphire-'+v);
       const start=${start};
       const check=n=>{for(const id of versions){
         const q=status('one',id);
@@ -115,7 +115,7 @@ describe('basics and security', () => {
       reserve('one','sapphire-1','second');
       refund('one','sapphire-1.5','same'); refund('one','sapphire-1.6','same');
       check(3);`);
-    assert.deepEqual(JSON.parse(db.readSync(file)).u.one,{'sapphire-1.7':{start,count:3,charges:['second']}});
+    assert.deepEqual(JSON.parse(db.readSync(file)).u.one,{'sapphire-1.8':{start,count:3,charges:['second']}});
     run(`check(3);
       reserve('one','sapphire-1','new');check(4);
       const reset=status('one','sapphire-1.7').resetsAt;
@@ -146,7 +146,8 @@ describe('basics and security', () => {
       import assert from 'node:assert/strict';
       import * as auth from './server/lib/auth.js';
       import * as chats from './server/lib/chats.js';
-      import {models} from './server/lib/limits.js';
+      import {previousModels} from './server/lib/limits.js';
+      const models = previousModels.filter(m=>m.version==='1.7');
       import {flushAll} from './server/lib/store.js';
       const boot=()=>auth.upgradeSelections17(models,chats.upgradeIndex);
       ${body}
@@ -169,6 +170,38 @@ describe('basics and security', () => {
     assert.deepEqual(fs.readFileSync(file),before);
   });
 
+  it('updates 1.7 defaults once, preserves manual choices and never rewrites chats for 1.8', () => {
+    const dir=fs.mkdtempSync(path.join(srv.dir,'defaults-'));
+    const db=openVault(dir,'',true);
+    const write=(name,data)=>{
+      const file=path.join(dir,name);
+      fs.mkdirSync(path.dirname(file),{recursive:true});
+      fs.writeFileSync(file,db.seal(file,typeof data==='string'?data:JSON.stringify(data)));
+    };
+    write('secret.key','a'.repeat(64));
+    write('users.json',{users:{
+      ada:{id:'ada',username:'ada',settings:{model:'quartz-1.7',lang:'ru'}},
+      bob:{id:'bob',username:'bob',settings:{model:'opal-1.6'}}
+    }});
+    write('chats/ada/index.json',{chats:{old:{id:'old',model:'sapphire-1.7'}}});
+    const file=path.join(dir,'chats/ada/index.json'), before=fs.readFileSync(file);
+    const boot=body=>execFileSync(process.execPath,['--input-type=module','-e',`
+      import assert from 'node:assert/strict';
+      import * as auth from './server/lib/auth.js';
+      import {models,resolveModelId} from './server/lib/limits.js';
+      await auth.upgradeDefaults18(models);
+      assert.equal(auth.getUser('bob').settings.model,'opal-1.6');
+      assert.equal(resolveModelId('topaz-1.5'),'topaz-1.8');
+      assert.equal(resolveModelId('opal-1'),'opal-1.8');
+      assert.equal(resolveModelId('sapphire-1.7'),'sapphire-1.7');
+      ${body}
+      await auth.flushAuth();`],{env:{...process.env,DATA_DIR:dir}});
+    boot(`assert.deepEqual(auth.getUser('ada').settings,{model:'quartz-1.8',lang:'ru'});
+      auth.updateSettings(auth.getUser('ada'),{model:'quartz-1.7'});`);
+    boot(`assert.equal(auth.getUser('ada').settings.model,'quartz-1.7');`);
+    assert.deepEqual(fs.readFileSync(file),before);
+  });
+
   it('health and anonymous session', async () => {
     const h = await c.get('/api/health');
     assert.equal(h.data.ok, true);
@@ -176,7 +209,7 @@ describe('basics and security', () => {
     assert.equal(s.data.user, null);
     assert.deepEqual(s.data.features.paidFamilies,[]);
     assert.equal(s.data.models.length, 4);
-    assert.deepEqual(s.data.models.map(m => m.label), ['Opal 1.7', 'Quartz 1.7', 'Topaz 1.7', 'Sapphire 1.7']);
+    assert.deepEqual(s.data.models.map(m => m.label), ['Opal 1.8', 'Quartz 1.8', 'Topaz 1.8', 'Sapphire 1.8']);
     assert.ok(!JSON.stringify(s.data).includes('mock-key'));
   });
   it('requires sign-in and the CSRF header', async () => {
@@ -262,11 +295,11 @@ describe('accounts', () => {
 });
 
 describe('Cairn 1.4.0 presentation', () => {
-  it('publishes the three previous generations independently of the current list, without internal names', async () => {
+  it('publishes the two retained generations independently of the current list, without internal names', async () => {
     const names = ['Opal', 'Quartz', 'Topaz', 'Sapphire'];
     const catalogue = (await c.get('/api/models')).data;
     const { previousModels, quota } = catalogue;
-    assert.deepEqual(previousModels.map(m => m.label), ['1.6','1.5','1'].flatMap(v => names.map(name => name+' '+v)));
+    assert.deepEqual(previousModels.map(m => m.label), ['1.7','1.6'].flatMap(v => names.map(name => name+' '+v)));
     assert.deepEqual(previousModels, (await c.get('/api/me')).data.previousModels);
     for (const m of previousModels) {
       assert.equal(m.id,m.family+'-'+m.version);
@@ -277,7 +310,7 @@ describe('Cairn 1.4.0 presentation', () => {
   });
 
   it('streams, charges and stores each historical ID verbatim, including an old chat with no explicit override', async () => {
-    const app = await startServer({env:{LIMIT_OPAL_1_7:'3'}});
+    const app = await startServer({env:{LIMIT_OPAL_1_8:'2',LIMIT_OPAL_1_7:'3'}});
     try {
       const client = new Client(app.base);
       const email = 'generation@example.com';
@@ -297,9 +330,9 @@ describe('Cairn 1.4.0 presentation', () => {
       const { messages } = (await client.get('/api/chats/'+chat.id)).data;
       assert.deepEqual(messages.filter(m=>m.role==='assistant').map(m=>m.model),previousModels.map(m=>m.id));
       const {quota,models}=(await client.get('/api/models')).data;
-      assert.ok([...models,...previousModels].every(m=>quota[m.id].used===3));
+      assert.ok([...models,...previousModels].every(m=>quota[m.id].used===2));
       const next = (await client.post('/api/chats',{})).data.chat;
-      for (const model of ['opal-1.7','opal-1']) {
+      for (const model of ['opal-1.8','opal-1.7','opal-1.6']) {
         const blocked=await ask(client,next.id,'Another chat',{model});
         assert.equal(blocked.status,429);
         assert.equal(blocked.data.error.code,'limit');
@@ -310,7 +343,7 @@ describe('Cairn 1.4.0 presentation', () => {
   it('keeps stable channel permissions and only lists the public profiles', async () => {
     const { features, models, app, user } = (await c.get('/api/me')).data;
     assert.equal(app.version, '1.4.0');
-    assert.deepEqual(models.map(m => m.label), ['Opal 1.7','Quartz 1.7','Topaz 1.7','Sapphire 1.7']);
+    assert.deepEqual(models.map(m => m.label), ['Opal 1.8','Quartz 1.8','Topaz 1.8','Sapphire 1.8']);
     const { channels } = features;
     const { models: configured } = JSON.parse(fs.readFileSync('config/models.json', 'utf8'));
     assert.equal(new Set(channels.map(x=>x.number)).size, channels.length);
@@ -325,6 +358,35 @@ describe('Cairn 1.4.0 presentation', () => {
       assert.deepEqual((await c.get('/api/me')).data.user.settings.providers, allow);
     } finally { await c.patch('/api/me/settings', {providers: user.settings.providers ?? null}); }
   });
+  it('reports the text-only channel on configured hosts and refreshes access on consent changes',async()=>{
+    assert.ok(!(await c.get('/api/me')).data.features.channels.some(x=>x.optIn));
+    const app=await startServer({env:{NIXORY_API_KEY:'local-test-only'}});
+    try {
+      const client=new Client(app.base),email='channels@example.com';
+      const reg=await client.post('/api/auth/register',{username:'Channels',email,password:PW,birth:'1994-06-11',lang:'ru'});
+      assert.equal(reg.status,201);
+      await confirmEmail(client,email,app);
+      const me=(await client.get('/api/me')).data;
+      assert.deepEqual(me.features.channels.filter(x=>x.optIn),[{
+        number:7,id:'nixory',optIn:true,profiles:['Opal','Quartz','Topaz','Sapphire']
+      }]);
+      assert.ok(!me.user.settings.providers?.includes('nixory'));
+      const legacy=(await client.patch('/api/me/settings',{providers:me.features.channels.map(c=>c.id)})).data;
+      assert.ok(!legacy.settings.providers.includes('nixory'));
+      const updated=(await client.patch('/api/me/settings',{providers:['nixory'],confirmOptional:true})).data;
+      assert.ok(updated.models.every(m=>m.configured && !m.vision));
+      assert.ok(updated.previousModels.every(m=>!m.configured));
+      assert.doesNotMatch(JSON.stringify(updated.models),/nixory|luna|gemini|deepseek/i);
+      const id=(await client.post('/api/chats',{})).data.chat.id;
+      const r=await ask(client,id,'Два слова о весне',{model:'quartz-1.8',autoSearch:false});
+      assert.equal(r.message.status,'done');
+      assert.equal(r.message.model,'quartz-1.8');
+      assert.doesNotMatch(JSON.stringify(r.message.route),/nixory|luna|gemini|deepseek/i);
+      const disabled=(await client.patch('/api/me/settings',{providers:[]})).data;
+      assert.ok(disabled.models.every(m=>!m.configured));
+    } finally { await app.stop(); }
+  });
+
   it('serves the announcement locally in both codecs with no login or redirect', async () => {
     for (const [ext,type] of [['mp4','video/mp4'],['webm','video/webm'],['jpg','image/jpeg']]) {
       const response = await fetch(srv.base+'/media/cairn-17.'+ext, {redirect:'error'});
@@ -347,7 +409,7 @@ describe('chats and runs', () => {
     assert.ok(r.message.stages.some(s=>s.phase==='writing'));
     assert.equal(r.message.reasoning,undefined);
     assert.ok(!r.events.some(e=>e.event==='reasoning'));
-    assert.equal(r.message.model, 'opal-1.7');
+    assert.equal(r.message.model, 'opal-1.8');
     const history = (await c.get('/api/chats/'+chat.id)).data.messages.at(-1);
     const routes = r.events.map(e=>e.event==='route' ? e.data : e.data?.route).filter(Boolean);
     assert.ok(routes.length > 0);

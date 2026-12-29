@@ -173,7 +173,7 @@ async function streamOnce({ entry, modelId, key, messages, effort, maxTokens, te
   const prov = providers[entry.provider];
   const ctx = { provider: entry.provider, model: modelId };
   const body = { model: modelId, messages, stream: true, max_tokens: maxTokens };
-  if (temperature != null) body.temperature = temperature;
+  if (temperature != null && !prov.optIn) body.temperature = temperature;
   if (useExtra) {
     if (entry.reasoning === 'native') Object.assign(body, effortParams(entry, prov, effort));
     if (entry.extraBody) Object.assign(body, entry.extraBody);
@@ -192,7 +192,7 @@ async function streamOnce({ entry, modelId, key, messages, effort, maxTokens, te
   arm(firstByte, 'no response');
   const total = setTimeout(() => { timedOut = 'overall time limit'; ctrl.abort(); }, 15 * 60_000);
 
-  let text = '', leading = '', usage = null, finish = null, started = false;
+  let text = '', leading = '', usage = null, finish = null, started = false, ended = false;
   const splitter = new ThinkSplitter();
   const emit = (kind, d) => {
     if (!d) return;
@@ -203,7 +203,8 @@ async function streamOnce({ entry, modelId, key, messages, effort, maxTokens, te
     started=true; text+=d; hooks?.onText?.(d);
   };
   try {
-    const res = await fetch(`${providerBase(entry.provider)}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(body), signal: ctrl.signal });
+    const res = await fetch(`${providerBase(entry.provider)}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(body), signal: ctrl.signal,
+      ...(prov.optIn ? {redirect:'error'} : {}) });
     if (!res.ok) throw await httpError(res, ctx);
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -220,7 +221,7 @@ async function streamOnce({ entry, modelId, key, messages, effort, maxTokens, te
         buf = buf.slice(nl + 1);
         if (!line.startsWith('data:')) continue;
         const data = line.slice(5).trim();
-        if (data === '[DONE]') break outer;
+        if (data === '[DONE]') { ended = true; break outer; }
         let j;
         if (!data) continue;
         try { j = JSON.parse(data); } catch { throw new LlmError('Invalid event',{kind:'network'}); }
@@ -239,7 +240,7 @@ async function streamOnce({ entry, modelId, key, messages, effort, maxTokens, te
     await reader.cancel().catch(()=>{});
     if (signal?.aborted) throw new LlmError('aborted',{kind:'aborted'});
     if (!text.trim()) throw new LlmError(`${entry.provider}: empty response`, { kind: 'overloaded', provider: entry.provider, model: modelId });
-    if (!['stop','length'].includes(finish) || splitter.inThink) throw new LlmError('Incomplete provider stream',{kind:'network'});
+    if (!['stop','length'].includes(finish) || splitter.inThink || (prov.optIn && !ended)) throw new LlmError('Incomplete provider stream',{kind:'network'});
     return {text,usage,finish};
   } catch (e) {
     if (e instanceof LlmError) { e.partial = started; throw e; }
@@ -279,6 +280,17 @@ const nap = (ms, signal) => new Promise((resolve) => {
   signal?.addEventListener('abort', done, { once: true });
 });
 
+// A legacy null allow-list authorises only the original channels. Filter the
+// optional relay before ranking so enabling a key cannot change strict mode.
+export function eligibleChain(model, allowed, {background, needsVision} = {}) {
+  return model.chain.filter(e => {
+    if (e.provider !== 'nixory' && !providers[e.provider]?.optIn) return true;
+    if (needsVision && !e.vision) return false;
+    return model.version === '1.8' && !background && Array.isArray(allowed)
+      && allowed.includes(e.provider) && providerKeys(e.provider).length > 0;
+  });
+}
+
 /** One walk down the chain. Returns the finished reply, or null (with `failures` filled in) when no engine worked. */
 async function walkChain({ model, plan, build, signal, hooks, failures, t0 }) {
   // Prefer room for reasoning and source files without losing the last configured fallback.
@@ -291,7 +303,7 @@ async function walkChain({ model, plan, build, signal, hooks, failures, t0 }) {
     + (codeEdit && model.family==='topaz' && e.reasoning!=='native' ? 5 : 0)
     - (e.skills?.includes(plan.intent) ? 2 : 0)
     - (plan.contextDemand>10000 && e.promptBudget>=plan.contextDemand ? 1 : 0);
-  const chain = [...model.chain].sort((a,b)=>score(a)-score(b));
+  const chain = eligibleChain(model, plan.providers, plan).sort((a,b)=>score(a)-score(b));
   for (const entry of chain) {
     if (plan.providers && !plan.providers.includes(entry.provider)) continue;
     const prov = providers[entry.provider];
@@ -392,7 +404,7 @@ function giveUp(model, failures) {
 export async function complete({ model,providers,strict, system, user, maxTokens = 300, temperature = 0.2, signal, effort = 'low' }) {
   const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
   const tokens = estimateTokens(system) + estimateTokens(user);
-  const r = await route({ model, plan: { providers, strict, effort, needsVision: false, expectLong: false, maxTokens, temperature }, build: () => ({ messages, tokens }), signal });
+  const r = await route({ model, plan: { providers, strict, background: true, effort, needsVision: false, expectLong: false, maxTokens, temperature }, build: () => ({ messages, tokens }), signal });
   if (r.finish!=='stop') throw new LlmError('Incomplete helper response');
   return r.text.trim();
 }

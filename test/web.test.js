@@ -386,13 +386,22 @@ describe('the bottom navigation and the Artifacts screen', () => {
     assert.deepEqual(missing, []);
   });
 
-  it('keeps home, chats, artifacts and settings available from the sidebar alone', () => {
+  it('keeps home, chats, artifacts and settings available in the sidebar and the home dock', () => {
     const shell = fs.readFileSync(path.join(WEB, 'js/views/shell.js'), 'utf8');
-    assert.match(shell, /h\('div', \{ class: 'shell-main' \}, topbar, content\)/);
-    assert.doesNotMatch(shell, /createTabbar|tabbar\.el/);
+    assert.match(shell, /h\('div', \{ class: 'shell-main' \}, topbar, content, tabbar\.el\)/);
+    assert.match(shell, /tabbar\.destroy\(\)/);
     for(const text of ["go('/artifacts')","go('/')","openSettings()","class: 'sb-search'"]) assert.ok(shell.includes(text),text);
     const css = fs.readFileSync(path.join(WEB, 'css/nav.css'), 'utf8');
-    assert.doesNotMatch(css,/\.tabbar|\.shell-content\s*\{\s*--safe-b: 0/);
+    assert.doesNotMatch(css,/\.shell-content\s*\{\s*--safe-b: 0/);
+    assert.match(css,/html\.kb-open \.tabbar \{ display: none/);
+    assert.match(css,/\.tabbar-indicator[^}]+translate3d/);
+    assert.match(fs.readFileSync(path.join(WEB, 'js/views/tabbar.js'), 'utf8'),/prefers-reduced-motion: reduce/);
+    assert.match(css,/data-perf="low".+\.tabbar-indicator/);
+    const states=underBrowserStub(`
+      const {dockSelection}=await load('js/views/tabbar.js');
+      return ['home','artifacts','chat','share','login'].map(name =>
+        [[false,false],[true,false],[true,true],[false,true]].map(args=>dockSelection({name},...args)));`);
+    assert.deepEqual(states,[[0,1,3,3],[2,1,3,3],...Array.from({length:3},()=>[-1,-1,-1,-1])]);
   });
 
   it('links nav.css last and has no inline script or external request for it', () => {

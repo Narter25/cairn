@@ -1,3 +1,52 @@
+/* The dock takes its own row. The same indicator follows taps, links and Back. */
+.tabbar {
+  flex: none; padding: 3px calc(12px + var(--safe-r)) calc(12px + var(--safe-b)) calc(12px + var(--safe-l));
+  display: grid; justify-items: center;
+}
+.tabbar[hidden], html.kb-open .tabbar { display: none; }
+.tabbar-track {
+  --slot: 0;
+  position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: min(94%, 376px); align-items: center;
+}
+.tabbar-indicator {
+  position: absolute; inset: 3px auto 3px 0; width: 25%;
+  pointer-events: none; display: grid; justify-items: center;
+  transform: translate3d(calc(100% * var(--slot)),0,0);
+  transition: transform 390ms cubic-bezier(.22,.88,.28,1.08);
+}
+.tabbar-indicator::before {
+  content: ""; width: min(80%, 68px); border-radius: 22px;
+  background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.dock-item {
+  position: relative; display: grid; place-items: center;
+  height: 50px; min-width: 0; padding: 0; border: 0; border-radius: 25px;
+  color: var(--muted); background: transparent; cursor: pointer; touch-action: manipulation;
+  transition: color var(--dur-2) var(--ease), transform var(--dur-1) var(--ease);
+}
+.dock-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.dock-glyph { position: relative; display: grid; transition: transform var(--dur-3) var(--settle); }
+.dock-item.active { color: var(--accent-text); }
+.dock-item.active .icon { stroke-width: 2; }
+.dock-item.active .dock-glyph { transform: translateY(-1px) scale(1.07); transition-timing-function: var(--spring); }
+.dock-item:active { transform: scale(.93); }
+.dock-item:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.dock-badge {
+  position: absolute; top: -1px; right: -3px; width: 9px; height: 9px;
+  border-radius: 50%; background: var(--accent); border: 1.5px solid var(--surface);
+}
+@media (hover: hover) {
+  .dock-item:not(.active):hover { color: var(--accent-text); }
+  .dock-item:not(.active):hover .dock-glyph { transform: translateY(-2px); }
+}
+@media (max-height: 510px) {
+  .tabbar { padding-block: 0 calc(4px + var(--safe-b)); }
+  .dock-item { height: 44px; }
+}
+:root[data-perf="low"] .tabbar-indicator { transition: none; }
+:root[data-perf="low"] .tabbar .dock-glyph { transform: none; transition: none; }
+
 /* ── Artifacts ── */
 .artifacts { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px calc(24px + var(--safe-b)); }
 .art-inner { width: min(100%, 720px); margin: 0 auto; }

@@ -6,9 +6,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
-const [mode,profile='topaz-1.7']=process.argv.slice(2);
-if (!['--live','--check'].includes(mode)) {
-  console.error('Use --check for local preparation, or --live [topaz-1.7] to send two test prompts.');
+const args=process.argv.slice(2);
+const style=args.includes('--style');
+const [mode,profile='topaz-1.8',channel,...rest]=args.filter(x=>x!=='--style');
+if (!['--live','--check'].includes(mode) || (channel && channel!=='--nixory') || rest.length) {
+  console.error('Use --check for local preparation, or --live [topaz-1.8] [--nixory] [--style]. Default: two project tasks. --style: one short Russian reply.');
   process.exit(2);
 }
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'cairn-live-'));
@@ -16,11 +18,12 @@ try {
   process.env.DATA_DIR=path.join(temp,'data');
   process.env.DATA_KEY_FILE=path.join(temp,'key');
   fs.writeFileSync(process.env.DATA_KEY_FILE,randomBytes(32).toString('hex'),{mode:0o600});
-  const {modelsConfig,providerKeys,cfg}=await import('../server/config.js');
+  const {modelsConfig,providers,providerKeys,cfg}=await import('../server/config.js');
   const model=modelsConfig.models.find(m=>m.id===profile);
   if (!model) throw Error('Unknown profile');
   if (cfg.testing.providerBase) throw Error('Refusing to use a test endpoint');
-  const ready=model.chain.some(e=>providerKeys(e.provider).length);
+  const candidates=model.chain.filter(e=>channel ? e.provider==='nixory' : !providers[e.provider]?.optIn);
+  const ready=candidates.some(e=>providerKeys(e.provider).length);
   if (mode==='--live' && !ready) throw Error('No configured provider keys for '+profile);
   const {planTurn}=await import('../server/lib/plan.js');
   const {route}=await import('../server/lib/llm.js');
@@ -31,7 +34,9 @@ try {
   const {batchReply}=await import('../web/js/shared/protocol.js');
   const uid='0000000000000001';
   const user={username:'CairnTest',settings:{lang:'ru'}};
-  const items=[
+  const items=style ? [
+    {text:'В журнале три коротких ответа, по одному от каждого сервера. Все верные. Можно ли считать сервис стабильным? Ответь по-русски, без списка, максимум в трёх предложениях. Подскажи, что проверить дальше.'}
+  ] : [
     {text:'Создай в одном файле expense-tracker.html страницу учёта расходов. Заголовок «Мои расходы», кнопка «Добавить». Без внешних ресурсов.',
       check:p=>{
         assert.deepEqual(Object.keys(p.files),['expense-tracker.html']);
@@ -58,12 +63,15 @@ try {
     await item.setup?.(project);
     const {text}=item;
     const plan=planTurn({text,model,hasProject:!project.empty});
-    assert.ok(plan.projectMode && plan.search.mode==='off');
-    plan.nonce=randomBytes(15).toString('hex');
+    if (channel) plan.providers=['nixory'];
+    assert.equal(!!plan.projectMode,!style);
+    assert.equal(plan.search.mode,'off');
+    if (style) plan.maxTokens = Math.min(plan.maxTokens, 800);
+    else plan.nonce=randomBytes(15).toString('hex');
     plan.contextDemand=text.length/3;
     const prep=await prepare({uid,current:[],history:[],query:text});
     const build=makeBuilder({user,model,plan,prep,text,history:[],project,tz:'UTC'});
-    const usable=model.chain.filter(e=>!build(e).skip);
+    const usable=candidates.filter(e=>!build(e).skip);
     assert.ok(usable.length);
     if (mode==='--check') {
       console.log(profile,i+1,'Prepared only. No provider call.',{ready,effort:plan.effort,maxTokens:plan.maxTokens});
@@ -74,6 +82,16 @@ try {
       const result=await route({model,plan,build,signal,patience:10000});
       const {provider,model:engine,ms,maxTokens,capped,fallback,reduced}=result.route;
       console.log(profile,i+1,{provider,engine,ms,maxTokens,capped,fallback,reduced});
+      if (style) {
+        const answer=result.text.trim();
+        assert.equal(result.finish,'stop');
+        assert.match(answer,/[а-яё]/i);
+        // Print an escaped sample for human review, never a style score.
+        const {redact}=await import('../server/config.js');
+        console.log('Реплика для ручной оценки',JSON.stringify(redact(answer)).replace(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,''));
+        assert.doesNotMatch(answer,/^\s*(?:[-*•]|\d+[.)])\s|<cairn_/mi);
+        continue;
+      }
       const batch=batchReply(result.text,plan.nonce);
       assert.ok(result.finish==='stop' && !batch.truncated && batch.ops.length);
       if (project.empty) nameNewPage(batch.ops,text);

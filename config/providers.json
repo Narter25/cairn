@@ -55,5 +55,13 @@
     "dialect": "openai",
     "signup": "https://cloud.cerebras.ai/",
     "note": "Requires a verified card (the free tier was replaced by a trial credit). Optional."
+  },
+  "nixory": {
+    "label": "Nixory",
+    "baseUrl": "https://nixoryabuse.eu.cc/v1",
+    "keyEnv": "NIXORY_API_KEY",
+    "dialect": "openai",
+    "optIn": true,
+    "note": "Optional text relay. Requires a separate server key and account opt-in. The model labels and availability are supplied by the relay."
   }
 }

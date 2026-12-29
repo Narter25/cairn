@@ -87,9 +87,9 @@ function slot(uid, modelId, create = false) {
 export function limitFor(modelId) {
   const m = owner(modelId) || modelById(modelId);
   const current = m?.id || modelId;
-  // 1.7 deployments may still use the 1.6 variables. Archive-specific overrides
+  // Accept earlier limit variables after upgrades. Archive-specific overrides
   // cannot expand the allowance by switching the selected version.
-  for (const id of new Set([current, current.replace(/-1\.7$/, '-1.6')])) {
+  for (const id of new Set([current, current.replace(/-1\.8$/, '-1.7'), current.replace(/-1\.[78]$/, '-1.6')])) {
     const env = Number(process.env['LIMIT_' + id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')]);
     if (Number.isFinite(env) && env > 0) return env;
   }

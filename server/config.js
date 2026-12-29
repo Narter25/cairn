@@ -129,6 +129,8 @@ export const cfg = {
 };
 
 export const providers = readJson('providers.json');
+// A local override copied without optIn must not implicitly enable the relay.
+if (providers.nixory) providers.nixory.optIn = true;
 export const modelsConfig = readJson('models.json');
 // Existing local configurations only opt into the archive by listing the versions they want.
 export const generationProfiles = Array.isArray(modelsConfig.previousGenerations) && modelsConfig.previousGenerations.length

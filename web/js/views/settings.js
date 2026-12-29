@@ -248,6 +248,7 @@ function chatTab(cx) {
     cards.push({ el, m }); list.append(el);
   }
   paintCards(); paintEffort();
+  cx.cleanup(on('models', paintCards));
   const tr=(ru,en)=>getLang()==='ru'?ru:en;
   const toggle=(key,ru,en,desc='',disabled=false)=>{
     const label=tr(ru,en);
@@ -260,15 +261,18 @@ function chatTab(cx) {
   const notes=(key,ru,en,maxlength)=>h('label',{class:'srow stack'},h('b',null,tr(ru,en)),
     h('textarea',{class:'input cairn-notes',rows:3,maxlength,value:s[key] || '',onchange:e=>save({[key]:e.target.value})}));
   const channels = S.features.channels || [];
-  const selected = new Set(s.providers || channels.map(c => c.id));
-  const permissions = channels.map(({id, number, profiles}) => {
+  const selected = new Set(s.providers || channels.filter(c => !c.optIn).map(c => c.id));
+  const permissions = channels.map(({id, number, profiles, optIn}) => {
     const label = tr('Канал ', 'Channel ') + number;
-    return row(label, profiles.join(' · '), switchEl({ checked: selected.has(id), label, onChange: v => {
+    const detail = optIn ? tr(
+      'Только 1.8. Внешний посредник сможет получать запросы, историю и содержимое файлов. Не отправляйте секреты.',
+      '1.8 only. An external relay may receive prompts, history and file contents. Keep secrets out of requests.'
+    ) : profiles.join(' · ');
+    return row(label, detail, switchEl({ checked: selected.has(id), label, onChange: v => {
       if (v) selected.add(id); else selected.delete(id);
       save({ providers: [...selected] });
     } }), { inline: true });
   });
-  void cx;
   return [
     section(t('set.default_model'), h('p', { class: 'sdesc' }, t('set.default_model_d')), tabs.el, card(effHost)),
     section(tr('Контекст','Context'),card(notes('instructions','Мои инструкции','Custom instructions',3000),
@@ -514,7 +518,7 @@ const TABS = [
 ];
 
 /** openSettings({ tab }) → { close() } */
-export function openSettings({ tab = 'profile' } = {}) {
+export function openSettings({ tab = 'profile', onClose } = {}) {
   let current = tabsNow().some((x) => x.id === tab) ? tab : 'profile'; let m = null; let cleanups = [];
   const nav = h('nav', { class: 'set-nav', role: 'tablist', 'aria-orientation': 'vertical' });
   const panel = h('div', { class: 'set-panel', role: 'tabpanel', tabindex: '-1' });
@@ -548,7 +552,7 @@ export function openSettings({ tab = 'profile' } = {}) {
     buttons.get(id)?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
   }
   paintNav();
-  m = openModal({ title: t('common.settings'), size: 'settings', content: h('div', { class: 'set' }, nav, panel), onClose: () => { offLang(); for (const f of cleanups) { try { f(); } catch { /* ignore */ } } cleanups = []; } });
+  m = openModal({ title: t('common.settings'), size: 'settings', content: h('div', { class: 'set' }, nav, panel), onClose: () => { onClose?.(); offLang(); for (const f of cleanups) { try { f(); } catch { /* ignore */ } } cleanups = []; } });
   const offLang = onLang(() => { m.setTitle(t('common.settings')); paintNav(); show(current, { keepScroll: true }); });
   nav.addEventListener('keydown', (e) => {                              // arrow keys move through the tabs
     if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;

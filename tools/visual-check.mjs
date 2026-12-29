@@ -36,10 +36,29 @@ async function main() {
     const target=fs.mkdtempSync(path.resolve('visual-check-'));
     await page.goto(srv.base+'/');
     await page.locator('.mp-chip').first().waitFor();
-    assert.equal(await page.locator('.tabbar, .generation').count(),0);
+    assert.equal(await page.locator('.generation').count(),0);
+    const dock=page.locator('.tabbar');
+    assert.equal(await dock.locator('button').count(),4);
     for (const width of [320,390,430]) {
       await page.setViewportSize({width,height:800});
       await page.waitForFunction(()=>document.querySelector('.cmp-card')?.classList.contains('compact'));
+      assert.ok(await dock.isVisible());
+      assert.ok(await dock.evaluate(el=>el.scrollWidth<=el.clientWidth+1 &&
+        [...el.querySelectorAll('button')].every(b=>b.scrollWidth<=b.clientWidth+1)));
+      await dock.locator('[data-tab="artifacts"]').click();
+      await page.locator('.artifacts').waitFor();
+      assert.equal(await dock.locator('[aria-current]').getAttribute('data-tab'),'artifacts');
+      await page.goBack();
+      await page.locator('.home').waitFor();
+      assert.equal(await dock.locator('[aria-current]').getAttribute('data-tab'),'home');
+      await dock.locator('[data-tab="chats"]').click();
+      await page.locator('.shell[data-sb="open"]').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('.shell[data-sb="closed"]').waitFor();
+      await dock.locator('[data-tab="settings"]').click();
+      await page.locator('.set-panel').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('.set-panel').waitFor({state:'detached'});
       assert.ok(await page.locator('.cmp-input').evaluate(x=>x.offsetHeight<=32 && x.clientWidth>55));
       assert.ok(await page.locator('.cmp-card').evaluate(x=>x.scrollWidth<=x.clientWidth+1));
     }
@@ -59,7 +78,7 @@ async function main() {
     await page.locator('.mp-chip').first().click();
     assert.equal(await page.locator('.generation').count(),0);
     assert.deepEqual(await page.locator('.mp-row .mp-top b').allTextContents(),
-      ['Opal 1.7','Quartz 1.7','Topaz 1.7','Sapphire 1.7']);
+      ['Opal 1.8','Quartz 1.8','Topaz 1.8','Sapphire 1.8']);
     await page.screenshot({path:path.join(target,'profiles.png')});
     const active = await page.locator('.mp-row.active').getAttribute('data-model');
     await page.locator('[data-generation="previous"]').click();
@@ -67,7 +86,7 @@ async function main() {
     await page.locator('[data-generation="current"]').click();
     assert.equal(await page.locator('.mp-row.active').getAttribute('data-model'),active);
     await page.locator('[data-generation="current"]').press('ArrowRight');
-    for (const version of ['1.6','1.5','1']) {
+    for (const version of ['1.7','1.6']) {
       await page.locator(`.mg-versions [data-value="${version}"]`).click();
       await checkDiamonds();
       assert.deepEqual(await page.locator('.mp-row .mp-top b').allTextContents(),
@@ -82,6 +101,7 @@ async function main() {
     await page.keyboard.press('Escape');
     await page.goto(srv.base+'/c/'+chat.id);
     await page.locator('.msg.assistant').first().waitFor();
+    assert.ok(await dock.isHidden());
     assert.equal(await page.locator('.file-card').count(),3);
     await page.locator('.file-card').filter({hasText:'click-counter.html'}).waitFor();
     await page.locator('.rev-preview').click();

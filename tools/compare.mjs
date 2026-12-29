@@ -44,7 +44,7 @@ async function cairn(prompt) {
   };
   const chat=(await (await api('/api/chats',{temporary:true})).json()).chat;
   const start=performance.now();
-  const run=await (await api('/api/chats/'+chat.id+'/messages',{text:prompt,model:env.CAIRN_PROFILE||'quartz-1.7',autoSearch:false})).json();
+  const run=await (await api('/api/chats/'+chat.id+'/messages',{text:prompt,model:env.CAIRN_PROFILE||'quartz-1.8',autoSearch:false})).json();
   const sse=await (await api('/api/runs/'+run.runId+'/events')).text();
   const message=JSON.parse(sse.split('\n\n').find(x=>x.includes('event: done'))?.split('data: ')[1]||'{}').message;
   if (message?.status!=='done'||!message.text?.trim()) throw Error('Incomplete Cairn response');

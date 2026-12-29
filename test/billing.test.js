@@ -217,7 +217,7 @@ describe('buying Waypoint monthly (a Telegram Stars subscription)', () => {
     assert.ok(messagesTo(BOB_TG).at(-1).includes('Payment received'));
     assert.ok(messagesTo(BOB_TG).at(-1).includes(chargeA), 'the receipt id is given to the payer');
     assert.ok(messagesTo(ADMIN).some(t => t.includes('💰')));
-    const m = (await bob.get('/api/models')).data.models.find(x => x.id === 'topaz-1.7');
+    const m = (await bob.get('/api/models')).data.models.find(x => x.id === 'topaz-1.8');
     assert.equal(m.access.locked, false);
     const chat = (await bob.post('/api/chats', {})).data.chat.id;
     assert.equal((await ask(bob, chat, 'now with a plan', { model: 'topaz-1.7' })).status, 201);

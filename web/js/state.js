@@ -24,7 +24,7 @@ export const S = {
   user: null,                 // public user (see docs/API.md) or null when signed out
   models: [],                 // [{ id, family, name, version, label, tier, mohs, tagline, about, efforts, defaultEffort, limit, vision, configured }]
   previousModels: [],
-  defaultModel: 'quartz-1.7',
+  defaultModel: 'quartz-1.8',
   windowHours: 5,
   quota: {},                  // modelId → { model, limit, used, remaining, resetsAt, windowMs }
   features: { tts: false, asr: false, mail: false, registration: true, minAge: 13, maxUploadMb: 25, push: true },
@@ -42,7 +42,7 @@ export const S = {
 
 export const DEFAULT_SETTINGS = {
   lang: 'en', theme: 'auto', glass: true, chatBackground: true, voiceId: null, voiceName: null, voiceSpeed: 1, notifyPush: true, notifySound: true,
-  model: 'quartz-1.7', effort: 'auto', autoSearch: true, perf: 'auto', voiceAutoSend: true, enterSends: 'auto', replyFont: 'serif'
+  model: 'quartz-1.8', effort: 'auto', autoSearch: true, perf: 'auto', voiceAutoSend: true, enterSends: 'auto', replyFont: 'serif'
 };
 
 export const settings = () => ({ ...DEFAULT_SETTINGS, ...(S.user?.settings || {}) });
@@ -151,7 +151,13 @@ export function updateSettings(patch) {
     saveChain=saveChain.then(async()=>{
       if (S.user?.id!==uid) return;
       try {
-        const r=await api.patch('/api/me/settings',body);
+        const grantsOptional = Array.isArray(body.providers) &&
+          S.features?.channels?.some(c=>c.optIn && body.providers.includes(c.id));
+        const r=await api.patch('/api/me/settings',grantsOptional ? {...body,confirmOptional:true} : body);
+        if (S.user?.id===uid && r.models && !('providers' in pendingSettings)) {
+          S.models = r.models; S.previousModels = r.previousModels || [];
+          emit('models',S.models);
+        }
         if (S.user?.id===uid && !Object.keys(pendingSettings).length) S.user={...S.user,settings:{...S.user.settings,...r.settings}};
       } catch(e) { if (S.user?.id===uid) reportError(e); }
     }).finally(()=>group.forEach(fn=>fn()));

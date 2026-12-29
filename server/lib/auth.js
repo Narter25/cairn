@@ -53,7 +53,7 @@ export const onUserDeleted = (fn) => deleteHooks.push(fn);
 
 export const DEFAULT_SETTINGS = {
   lang: 'en', theme: 'auto', glass: true, chatBackground: true, voiceId: null, voiceName: null, voiceSpeed: 1,
-  notifyPush: true, notifySound: true, model: 'quartz-1.7', effort: 'auto', autoSearch: true,
+  notifyPush: true, notifySound: true, model: 'quartz-1.8', effort: 'auto', autoSearch: true,
   perf: 'auto', voiceAutoSend: true, enterSends: 'auto', replyFont: 'serif'
 };
 const SETTING_RULES = {
@@ -178,6 +178,25 @@ export async function upgradeSelections17(models, upgradeIndex) {
     if (model) users[user.id] = {...user,settings:{...user.settings,model}};
   }
   await usersDoc.replace({...usersDoc.data,users,selectionUpgrades17:[...done]});
+}
+
+// Upgrade the default for new conversations once. Keep existing chats, historical
+// message IDs and subsequent explicit archive choices intact.
+export async function upgradeDefaults18(models) {
+  const done = new Set(usersDoc.data.selectionUpgrades18 || []);
+  const moves = new Map();
+  for (const m of models) {
+    if (m.version !== '1.8' || !m.family || done.has(m.family)) continue;
+    moves.set(m.family + '-1.7',m.id);
+    done.add(m.family);
+  }
+  if (!moves.size) return;
+  const users = {...usersDoc.data.users};
+  for (const user of Object.values(users)) {
+    const model = moves.get(user.settings?.model);
+    if (model) users[user.id] = {...user,settings:{...user.settings,model}};
+  }
+  await usersDoc.replace({...usersDoc.data,users,selectionUpgrades18:[...done]});
 }
 
 // ───────────── challenges (codes e-mailed to the user) ─────────────

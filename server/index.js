@@ -121,6 +121,7 @@ const anyConfigured = (m) => m.chain.some(e => providerKeys(e.provider).length);
 // ───────────── boot ─────────────
 await limits.flushLimits();
 await auth.upgradeSelections17(limits.models, chats.upgradeIndex);
+await auth.upgradeDefaults18(limits.models);
 const recovered = runs.recover();
 if (recovered) await limits.flushLimits();
 async function expire() {

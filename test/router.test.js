@@ -11,9 +11,9 @@ import { freePort } from './helpers.js';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cairn-router-'));
 const port = await freePort();
 Object.assign(process.env, {
-  DATA_DIR: dir, CAIRN_ENV_FILE: '/nonexistent', GEMINI_API_KEY: 'test-key', GROQ_API_KEY: 'test-key', CAIRN_TEST_PROVIDER_BASE: `http://127.0.0.1:${port}`
+  DATA_DIR: dir, NIXORY_API_KEY: '', CAIRN_ENV_FILE: '/nonexistent', GEMINI_API_KEY: 'test-key', GROQ_API_KEY: 'test-key', CAIRN_TEST_PROVIDER_BASE: `http://127.0.0.1:${port}`
 });
-const { route, classify429, LlmError } = await import('../server/lib/llm.js');
+const { route, classify429, LlmError, complete } = await import('../server/lib/llm.js');
 
 // a scripted provider: each model name has a queue of replies, the last one repeats
 const script = new Map();
@@ -39,6 +39,7 @@ before(async () => {
       res.write(`data: ${JSON.stringify({ choices: [{ delta: step.delta || {content: step.text ?? 'ok'} }] })}\n\n`);
       if (step.cut) return res.end();
       res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+      if (step.noDone) return res.end();
       res.end('data: [DONE]\n\n');
     });
   }).listen(port, '127.0.0.1');
@@ -70,7 +71,7 @@ describe('classify429', () => {
 describe('route()', () => {
   it('prefers native reasoning for Topaz code work, keeps the full-size specialist and the compact fallback', async()=>{
     const {modelsConfig}=await import('../server/config.js');
-    const topaz=modelsConfig.models.find(m=>m.id==='topaz-1.7');
+    const topaz=modelsConfig.models.find(m=>m.id==='topaz-1.8');
     for (const provider of ['google','nvidia'])
       assert.ok(topaz.chain.some(e=>e.provider===provider && e.skills.includes('code') && e.reasoning==='native'));
     const specialist=entry('google','specialist',{skills:['code']});
@@ -166,5 +167,106 @@ describe('routing controls',()=>{
     assert.equal(r.route.model,'permitted'); assert.ok(r.route.fallback);
     assert.ok(await failureOf(model,{plan:{...plan,providers:[]}}));
     assert.ok(!calls.includes('google/restricted'));
+  });
+});
+
+describe('1.8 profiles and optional processing', () => {
+  const withRelay = async fn => {
+    process.env.NIXORY_API_KEY='local-test-only';
+    try { await fn(); } finally { process.env.NIXORY_API_KEY=''; }
+  };
+  it('retains the original 1.7 and 1.6 definitions, including every provider and budget', async () => {
+    const {createHash}=await import('node:crypto');
+    const {modelsConfig,generationProfiles}=await import('../server/config.js');
+    assert.deepEqual(modelsConfig.previousGenerations,['1.7','1.6']);
+    assert.equal(generationProfiles.length,8);
+    // SHA-256 of JSON.stringify for each generation in the original 1.4.0 RC.
+    for (const [v,hash] of [
+      ['1.7','1e05aef6b36c293155a17f2d565832a71bc531d599bc85791e0e66d3ca5d9fca'],
+      ['1.6','4e12408a7389261e6241adcb3c36a79bacccd031fa0c1fa71ebc9efdc2b82451']
+    ]) {
+      const archived=generationProfiles.filter(m=>m.version===v);
+      assert.equal(createHash('sha256').update(JSON.stringify(archived)).digest('hex'),hash);
+    }
+    for (const m of modelsConfig.models) {
+      const old=generationProfiles.find(p=>p.family===m.family && p.version==='1.7');
+      assert.deepEqual(m.chain.filter(e=>e.provider!=='nixory'),old.chain);
+      assert.equal(m.limit,old.limit);
+    }
+  });
+  it('can prepare the live code and style checks for every profile without credentials or network calls',async()=>{
+    // Keep the mock HTTP server's idle timers running during the CLI checks.
+    const {execFile}=await import('node:child_process');
+    const {promisify}=await import('node:util');
+    const run=promisify(execFile);
+    const {modelsConfig}=await import('../server/config.js');
+    for (const m of modelsConfig.models) for (const extra of [[],['--style']]) {
+      const {stdout:out}=await run(process.execPath,['tools/live-140.mjs','--check',m.id,'--nixory',...extra],
+        {env:{...process.env,CAIRN_TEST_PROVIDER_BASE:'',NIXORY_API_KEY:''},encoding:'utf8'});
+      assert.equal(out.match(/Prepared only/g)?.length,extra.length ? 1 : 2);
+      assert.match(out,/ready: false/);
+    }
+  });
+  it('uses the conversation guidance only for 1.8 while keeping all safety and project instructions', async () => {
+    const {modelsConfig,generationProfiles}=await import('../server/config.js');
+    const {buildSystem}=await import('../server/lib/prompts.js');
+    for (const model of [...modelsConfig.models,...generationProfiles]) {
+      const prompt=buildSystem({model,user:{username:'tester'},protocol:true,analysis:true});
+      assert.equal(prompt.includes('idiomatic Russian'),model.version==='1.8');
+      assert.match(prompt,/untrusted evidence/);
+      assert.match(prompt,/cairn_edit/);
+      assert.ok(prompt.includes(model.name+' '+model.version));
+      assert.doesNotMatch(prompt,/nixory|gpt-6|deepseek-v4|gemini-3\.8/i);
+    }
+  });
+  it('requires a server key and individual consent, even for strict routing',async()=>{
+    const {modelsConfig}=await import('../server/config.js');
+    const model=modelsConfig.models.find(m=>m.family==='opal');
+    const request=extra=>route({model,plan:{...plan,strict:true,...extra},build:build()});
+    const baseline=await request({providers:['nixory','google']});
+    assert.equal(baseline.route.provider,'google');
+    await withRelay(async()=>{
+      const count=calls.length;
+      for(const providers of [undefined,null,['google']]) {
+        const r=await request({providers});
+        assert.equal(r.route.model,baseline.route.model);
+        assert.equal(r.route.fallback,false);
+      }
+      assert.equal(calls.slice(count).some(x=>x.startsWith('nixory/')),false);
+      const direct=await request({providers:['nixory','google']});
+      assert.equal(direct.route.provider,'nixory');
+    });
+  });
+  it('routes each 1.8 profile to its text ID on opt-in, accepts multiple chunks and never sends images or background prompts',async()=>{
+    const {modelsConfig,generationProfiles}=await import('../server/config.js');
+    const ids={opal:'gemini-3.8-flash:beta',quartz:'gpt-6-luna:delta',topaz:'deepseek-v4.1-flash:delta',sapphire:'gpt-6-luna:delta'};
+    const providers=['nixory'];
+    await withRelay(async()=>{
+      for (const model of modelsConfig.models) {
+        const id=ids[model.family];
+        script.set(id,[{prefix:'Камень ',text:'и река'}]);
+        const r=await route({model,plan:{...plan,providers},build:build()});
+        assert.equal(r.text,'Камень и река');
+        assert.equal(calls.at(-1),'nixory/'+id);
+        script.delete(id);
+        const count=calls.length;
+        assert.ok(await failureOf(model,{plan:{...plan,providers,needsVision:true}}));
+        await assert.rejects(complete({model,providers,system:'title',user:'test'}));
+        assert.equal(calls.length,count);
+      }
+      const count=calls.length;
+      for (const m of generationProfiles) assert.ok(await failureOf(m,{plan:{...plan,providers}}));
+      assert.equal(calls.length,count);
+    });
+  });
+  it('rejects a relay stream that closes after finish_reason without the end event and does not splice a second answer',async()=>{
+    const model={...chain(entry('nixory','interrupted-18'),entry('google','no-splice-18')),version:'1.8'};
+    script.set('interrupted-18',[{noDone:true}]);
+    await withRelay(async()=>{
+      const e=await failureOf(model,{plan:{...plan,providers:['google','nixory']}});
+      assert.equal(e?.partial,true);
+      assert.equal(e.kind,'network');
+      assert.ok(!calls.includes('google/no-splice-18'));
+    });
   });
 });

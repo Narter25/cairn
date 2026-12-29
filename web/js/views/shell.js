@@ -7,7 +7,7 @@ import { logo } from '../logo.js';
 import { openSettings } from './settings.js';
 import { openVerifyEmail } from './auth.js';
 import { mountTimers } from '../timers.js';
-import './tabbar.js';
+import { createTabbar } from './tabbar.js';
 
 register({
   en: {
@@ -130,7 +130,11 @@ export function mountShell(root) {
   const backdrop = h('div', { class: 'sb-backdrop', onclick: () => setSb(false, { persist: false }) });
   const topbar = h('header', { class: 'topbar' });
   const content = h('main', { class: 'shell-content' });
-  el.append(sidebar, backdrop, h('div', { class: 'shell-main' }, topbar, content));
+  const tabbar = createTabbar({ mobile: mq, openSettings, openChats() {
+    setSb(true, { persist: false });
+    if (!mq.matches) searchInput.focus({ preventScroll: true });
+  } });
+  el.append(sidebar, backdrop, h('div', { class: 'shell-main' }, topbar, content, tabbar.el));
   root.replaceChildren(el);
 
   const go = (path) => { navigate(path); if (mq.matches) setSb(false, { persist: false }); };
@@ -305,7 +309,7 @@ export function mountShell(root) {
     toggleSidebar: toggleSb,
     focusSearch() { setSb(true, { persist: false }); requestAnimationFrame(() => searchInput.focus()); },
     destroy() {
-      clearTimeout(historyTimer); listThrottled.cancel(); offs.forEach(f => f()); timers.destroy(); el.remove();
+      clearTimeout(historyTimer); listThrottled.cancel(); offs.forEach(f => f()); timers.destroy(); tabbar.destroy(); el.remove();
       if (current?.content === content) current = null;
     }
   };

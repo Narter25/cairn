@@ -3,7 +3,7 @@
 // Until the e-mail address is confirmed an account may only do what is marked `unverified: true` here (see handleApi in index.js).
 import { captchaClient, issueCaptcha, checkCaptcha } from '../lib/captcha.js';
 import { vault } from '../lib/vault.js';
-import { cfg, brand, modelsConfig } from '../config.js';
+import { cfg, brand, modelsConfig, providers, providerKeys } from '../config.js';
 import * as auth from '../lib/auth.js';
 import * as limits from '../lib/limits.js';
 import * as push from '../lib/push.js';
@@ -11,7 +11,7 @@ import * as billing from '../lib/billing.js';
 import * as voice from '../lib/voice.js';
 import { formats } from '../lib/documents.js';
 import { sandboxLanguages } from '../lib/checks.js';
-import { anyEngineConfigured } from '../lib/llm.js';
+import { eligibleChain } from '../lib/llm.js';
 import { mailConfigured } from '../lib/mail.js';
 import { ensureRoom } from '../lib/disk.js';
 import { json, send, readJson, readBody, clientIp, rateLimitOrThrow, bad, notFound, mimeFor } from '../lib/http.js';
@@ -22,12 +22,15 @@ export const APP_VERSION = '1.4.0';
 export const publicModels = (user = null, profiles = limits.models) => profiles.map(m => {
   const family = m.family || m.id;
   const locked = Boolean(user) && !billing.hasAccess(user, family);
+  const allowed = user?.settings?.providers;
+  const available = eligibleChain(m, allowed).filter(e =>
+    (!allowed || allowed.includes(e.provider)) && providerKeys(e.provider).length);
   return {
     id: m.id, family, name: m.name, version: m.version, label: limits.displayName(m), tier: m.tier, mohs: m.mohs,
     // Historical "about" copy contains provider-specific release notes.
-    tagline: m.tagline, about: profiles === limits.previousModels ? m.tagline : m.about,
+    tagline: m.tagline, about: profiles === limits.previousModels && m.version !== '1.7' ? m.tagline : m.about,
     efforts: m.efforts, defaultEffort: m.defaultEffort || 'auto', limit: limits.limitFor(m.id),
-    vision: m.chain.some(e => e.vision), configured: anyEngineConfigured(m),
+    vision: available.some(e => e.vision), configured: available.length > 0,
     access: { locked, plan: locked ? billing.cheapestPlanFor(family)?.id || null : null }
   };
 });
@@ -38,8 +41,9 @@ const channelIds = ['google', 'groq', 'nvidia', 'openrouter', 'mistral', 'deepse
 const catalog = [...limits.models, ...limits.previousModels];
 const channels = [...new Set([...channelIds, ...catalog.flatMap(m => m.chain.map(e => e.provider))])]
   .map((id, i) => ({ id, number: i + 1,
+    ...(providers[id]?.optIn ? { optIn: true } : {}),
     profiles: [...new Set(catalog.filter(m => m.chain.some(e => e.provider === id)).map(m => m.name))]
-  }));
+  })).filter(c => providers[c.id] && (!c.optIn || providerKeys(c.id).length > 0));
 
 const modelLists = user => ({
   models: publicModels(user),
@@ -150,9 +154,16 @@ export function register(R) {
     json(res, 200, { ok: true });
   });
   R.patch('/api/me/settings', async (req, res, c) => {
-    const settings=auth.updateSettings(c.user,await readJson(req,40000));
+    const patch=await readJson(req,40000);
+    // Old clients preselect every channel on a null allow-list. A change to a
+    // different switch in such a client is not consent for a new relay.
+    if (Array.isArray(patch?.providers) && patch.confirmOptional !== true) {
+      patch.providers=patch.providers.filter(id =>
+        typeof id !== 'string' || !providers[id]?.optIn || c.user.settings?.providers?.includes(id));
+    }
+    const settings=auth.updateSettings(c.user,patch);
     await auth.flushAuth();
-    json(res,200,{settings});
+    json(res,200,{settings,...(Object.hasOwn(patch || {}, 'providers') ? modelLists(c.user) : {})});
   }, { unverified: true });
 
   // ── avatar (raw image body) ──
